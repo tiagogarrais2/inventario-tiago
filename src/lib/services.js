@@ -1611,10 +1611,26 @@ class EmailService {
     });
   }
 
-  static async sendBCC(bccList, subject, html) {
+  static async sendBCC(bccList, subject, mensagemTexto) {
     const BATCH_SIZE = 50;
     const transporter = this.getTransporter();
     const resultados = [];
+
+    // Garantir que a mensagem é tratada como texto puro
+    const textoPuro = String(mensagemTexto || "");
+
+    // Escapar caracteres especiais para montar uma visualização HTML segura equivalente
+    const htmlSeguro = textoPuro
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;")
+      .replace(/\r\n|\r|\n/g, "<br />");
+
+    const htmlEnvelopado = `
+      <div style="font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.6; color: #222; white-space: pre-wrap;">${htmlSeguro}</div>
+    `.trim();
 
     for (let i = 0; i < bccList.length; i += BATCH_SIZE) {
       const lote = bccList.slice(i, i + BATCH_SIZE);
@@ -1624,7 +1640,8 @@ class EmailService {
         to: process.env.SMTP_USER,
         bcc: lote.join(", "),
         subject,
-        html,
+        text: textoPuro, // Texto puro nativo (respeita quebras de linha em qualquer leitor)
+        html: htmlEnvelopado, // Versão HTML segura com quebras convertidas e pre-wrap
       };
 
       const resultado = await transporter.sendMail(mailOptions);

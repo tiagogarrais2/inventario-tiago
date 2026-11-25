@@ -1307,7 +1307,7 @@ export default function EmailsPage({ params }) {
                   fontWeight: "bold",
                 }}
               >
-                Mensagem (HTML permitido):
+                Mensagem:
               </label>
               <textarea
                 value={mensagem}
@@ -1323,6 +1323,9 @@ export default function EmailsPage({ params }) {
                   fontFamily: "inherit",
                 }}
               />
+              <span style={{ fontSize: "12px", color: "#6c757d" }}>
+                💡 Dica: Digite livremente em texto puro. As linhas puladas e parágrafos serão preservados exatamente como você digitar.
+              </span>
             </div>
 
             <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
@@ -1829,7 +1832,7 @@ export default function EmailsPage({ params }) {
                       fontSize: "13px",
                     }}
                   >
-                    Mensagem (HTML permitido):
+                    Mensagem:
                   </label>
                   <textarea
                     value={
@@ -1860,6 +1863,9 @@ export default function EmailsPage({ params }) {
                       fontFamily: "inherit",
                     }}
                   />
+                  <span style={{ fontSize: "11px", color: "#6c757d" }}>
+                    Texto puro — as quebras de linha serão respeitadas no envio.
+                  </span>
                 </div>
                 <div style={{ display: "flex", gap: "8px" }}>
                   <Button
