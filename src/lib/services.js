@@ -780,6 +780,191 @@ class InventarioService {
 
     return novoInventario;
   }
+
+  static async gerarBackup(nomeInventario, userEmail) {
+    const usuario = await UsuarioService.findByEmail(userEmail);
+    if (!usuario) {
+      throw new Error("Usuário não encontrado.");
+    }
+
+    const inventario = await prisma.inventario.findUnique({
+      where: { nome: nomeInventario },
+      include: {
+        proprietario: {
+          select: { email: true, nome: true },
+        },
+        cabecalhos: {
+          orderBy: { ordem: "asc" },
+        },
+        salas: {
+          orderBy: { nome: "asc" },
+        },
+        servidores: {
+          orderBy: { nome: "asc" },
+        },
+        permissoes: {
+          include: {
+            usuario: { select: { email: true, nome: true } },
+          },
+        },
+        itens: {
+          include: {
+            inventariante: { select: { email: true, nome: true } },
+          },
+          orderBy: { numero: "asc" },
+        },
+        correcoes: {
+          include: {
+            inventariante: { select: { email: true, nome: true } },
+          },
+          orderBy: { createdAt: "desc" },
+        },
+        emailTemplates: true,
+        emailLogs: {
+          include: {
+            remetente: { select: { email: true, nome: true } },
+          },
+          orderBy: { createdAt: "desc" },
+        },
+      },
+    });
+
+    if (!inventario) {
+      throw new Error("Inventário não encontrado.");
+    }
+
+    if (inventario.proprietarioId !== usuario.id) {
+      throw new Error("Apenas o proprietário do inventário pode gerar o backup.");
+    }
+
+    const totalItens = inventario.itens.length;
+    const totalInventariados = inventario.itens.filter((i) => !!i.dataInventario).length;
+    const totalPendentes = totalItens - totalInventariados;
+
+    return {
+      versaoBackup: "1.0",
+      sistema: "Sistema Informatizado de Inventário Patrimonial (IFCE)",
+      geradoEm: new Date().toISOString(),
+      geradoPor: {
+        nome: usuario.nome,
+        email: usuario.email,
+      },
+      estatisticas: {
+        totalItens,
+        totalInventariados,
+        totalPendentes,
+        totalSalas: inventario.salas.length,
+        totalServidores: inventario.servidores.length,
+        totalCorrecoes: inventario.correcoes.length,
+        totalTemplatesEmail: inventario.emailTemplates.length,
+        totalEmailsEnviados: inventario.emailLogs.length,
+      },
+      inventario: {
+        id: inventario.id,
+        nome: inventario.nome,
+        nomeExibicao: inventario.nomeExibicao,
+        importFormat: inventario.importFormat,
+        importMapping: inventario.importMapping,
+        cargoProprietario: inventario.cargoProprietario,
+        createdAt: inventario.createdAt,
+        updatedAt: inventario.updatedAt,
+        proprietario: inventario.proprietario,
+        cabecalhos: inventario.cabecalhos,
+        salas: inventario.salas,
+        servidores: inventario.servidores,
+        permissoes: inventario.permissoes,
+        itens: inventario.itens,
+        correcoes: inventario.correcoes,
+        emailTemplates: inventario.emailTemplates,
+        emailLogs: inventario.emailLogs,
+      },
+    };
+  }
+
+  static async gerarBackupGlobal(userEmail) {
+    const usuario = await UsuarioService.findByEmail(userEmail);
+    if (!usuario) {
+      throw new Error("Usuário não encontrado.");
+    }
+
+    // Buscar todos os inventários com todos os dados relacionados
+    const inventarios = await prisma.inventario.findMany({
+      orderBy: { createdAt: "desc" },
+      include: {
+        proprietario: {
+          select: { email: true, nome: true },
+        },
+        cabecalhos: {
+          orderBy: { ordem: "asc" },
+        },
+        salas: {
+          orderBy: { nome: "asc" },
+        },
+        servidores: {
+          orderBy: { nome: "asc" },
+        },
+        permissoes: {
+          include: {
+            usuario: { select: { email: true, nome: true } },
+          },
+        },
+        itens: {
+          include: {
+            inventariante: { select: { email: true, nome: true } },
+          },
+          orderBy: { numero: "asc" },
+        },
+        correcoes: {
+          include: {
+            inventariante: { select: { email: true, nome: true } },
+          },
+          orderBy: { createdAt: "desc" },
+        },
+        emailTemplates: true,
+        emailLogs: {
+          include: {
+            remetente: { select: { email: true, nome: true } },
+          },
+          orderBy: { createdAt: "desc" },
+        },
+      },
+    });
+
+    let totalItensGeral = 0;
+    let totalInventariadosGeral = 0;
+    let totalCorrecoesGeral = 0;
+    let totalSalasGeral = 0;
+    let totalServidoresGeral = 0;
+
+    for (const inv of inventarios) {
+      totalItensGeral += inv.itens.length;
+      totalInventariadosGeral += inv.itens.filter((i) => !!i.dataInventario).length;
+      totalCorrecoesGeral += inv.correcoes.length;
+      totalSalasGeral += inv.salas.length;
+      totalServidoresGeral += inv.servidores.length;
+    }
+
+    return {
+      versaoBackup: "1.0-FULL",
+      tipo: "DISASTER_RECOVERY_GLOBAL",
+      sistema: "Sistema Informatizado de Inventário Patrimonial (IFCE)",
+      geradoEm: new Date().toISOString(),
+      geradoPor: {
+        nome: usuario.nome,
+        email: usuario.email,
+      },
+      estatisticasGlobais: {
+        totalInventarios: inventarios.length,
+        totalItens: totalItensGeral,
+        totalInventariados: totalInventariadosGeral,
+        totalPendentes: totalItensGeral - totalInventariadosGeral,
+        totalSalas: totalSalasGeral,
+        totalServidores: totalServidoresGeral,
+        totalCorrecoes: totalCorrecoesGeral,
+      },
+      inventarios,
+    };
+  }
 }
 
 // Service para gerenciar itens de inventário

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Button from "../../components/Button";
 import TimerText from "../../components/TimerText";
+import { calcularStatusBackup } from "../../lib/backupStatusHelper";
 
 export default function InventarioPage({ params }) {
   const unwrappedParams = React.use(params);
@@ -25,6 +26,9 @@ export default function InventarioPage({ params }) {
   const [accessLoading, setAccessLoading] = useState(true);
   const [excluindoInventario, setExcluindoInventario] = useState(false);
   const [duplicandoInventario, setDuplicandoInventario] = useState(false);
+  const [baixandoBackup, setBaixandoBackup] = useState(false);
+  const [ultimoBackupISO, setUltimoBackupISO] = useState(null);
+  const [detalhesBackup, setDetalhesBackup] = useState(null);
   const [showAccessDeniedTimer, setShowAccessDeniedTimer] = useState(false);
   const router = useRouter();
   const inputRef = useRef(null);
@@ -50,6 +54,9 @@ export default function InventarioPage({ params }) {
           setHasAccess(data.hasAccess);
           setIsOwner(data.isOwner);
           if (data.nomeExibicao) setNomeExibicao(data.nomeExibicao);
+          if (data.isOwner) {
+            carregarStatusBackup();
+          }
           if (!data.hasAccess) {
             setShowAccessDeniedTimer(true);
           }
@@ -384,6 +391,67 @@ export default function InventarioPage({ params }) {
     }
   }
 
+  const carregarStatusBackup = async () => {
+    try {
+      const res = await fetch(
+        `/api/backup-status?tipo=inventario&inventario=${encodeURIComponent(nome)}`
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setUltimoBackupISO(data.ultimoBackup);
+        setDetalhesBackup(data);
+      }
+    } catch (e) {
+      console.error("Erro ao carregar status do backup:", e);
+    }
+  };
+
+  async function handleBaixarBackup() {
+    if (!isOwner) {
+      alert("Apenas o(a) administrador(a) pode gerar o backup do inventário.");
+      return;
+    }
+
+    setBaixandoBackup(true);
+
+    try {
+      const response = await fetch(
+        `/api/backup-inventario?inventario=${encodeURIComponent(nome)}`
+      );
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || "Erro ao gerar backup do inventário");
+      }
+
+      // Extrair nome do arquivo dos headers Content-Disposition se disponível
+      const disposition = response.headers.get("content-disposition");
+      let filename = `backup-inventario-${nome}.json`;
+      if (disposition && disposition.includes("filename=")) {
+        const match = disposition.match(/filename="?([^";]+)"?/);
+        if (match && match[1]) filename = match[1];
+      }
+
+      const blob = await response.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = downloadUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      window.URL.revokeObjectURL(downloadUrl);
+      document.body.removeChild(link);
+
+      setUltimoBackupISO(new Date().toISOString());
+      carregarStatusBackup();
+    } catch (error) {
+      console.error("Erro ao baixar backup:", error);
+      alert(`❌ Erro ao baixar backup: ${error.message}`);
+    } finally {
+      setBaixandoBackup(false);
+    }
+  }
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     const nome = searchParams.get("nome");
@@ -483,6 +551,8 @@ export default function InventarioPage({ params }) {
     );
   }
 
+  const backupStatus = calcularStatusBackup(ultimoBackupISO);
+
   return (
     <div>
       {/* Notificação persistente */}
@@ -563,6 +633,82 @@ export default function InventarioPage({ params }) {
           >
             📧 Disparar Emails
           </Button>
+          <div
+            style={{
+              margin: "14px 0",
+              padding: "12px 16px",
+              backgroundColor: backupStatus.bgCard,
+              border: `1.5px solid ${backupStatus.borda}`,
+              borderRadius: "8px",
+              display: "flex",
+              flexDirection: "column",
+              gap: "8px",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: "8px",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  onClick={handleBaixarBackup}
+                  disabled={baixandoBackup || duplicandoInventario || excluindoInventario}
+                  style={{
+                    backgroundColor: backupStatus.cor,
+                    color: "white",
+                    fontWeight: "bold",
+                    border: "none",
+                    padding: "8px 16px",
+                    borderRadius: "5px",
+                    cursor: baixandoBackup ? "not-allowed" : "pointer",
+                    opacity: baixandoBackup ? 0.7 : 1,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    boxShadow: "0 1px 3px rgba(0,0,0,0.15)",
+                    transition: "all 0.2s ease",
+                  }}
+                  onMouseEnter={(e) => {
+                    if (!baixandoBackup) e.currentTarget.style.backgroundColor = backupStatus.corHover;
+                  }}
+                  onMouseLeave={(e) => {
+                    if (!baixandoBackup) e.currentTarget.style.backgroundColor = backupStatus.cor;
+                  }}
+                >
+                  {baixandoBackup ? "⏳ Gerando Backup..." : "💾 Fazer Backup do Inventário"}
+                </button>
+
+                <span
+                  style={{
+                    fontSize: "12px",
+                    fontWeight: "bold",
+                    color: backupStatus.textoBadge,
+                    backgroundColor: backupStatus.bgBadge,
+                    padding: "3px 10px",
+                    borderRadius: "12px",
+                  }}
+                >
+                  {backupStatus.rotulo}
+                </span>
+              </div>
+
+              {detalhesBackup?.usuario && (
+                <span style={{ fontSize: "11px", color: "#64748b" }}>
+                  Último download por: <strong>{detalhesBackup.usuario.nome || detalhesBackup.usuario.email}</strong>
+                </span>
+              )}
+            </div>
+
+            <span style={{ fontSize: "12px", color: "#475569" }}>
+              {backupStatus.aviso}
+            </span>
+          </div>
           <Button
             onClick={handleDuplicarInventario}
             disabled={duplicandoInventario || excluindoInventario}

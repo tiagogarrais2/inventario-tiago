@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useSession, signIn } from "next-auth/react";
 import Listar from "./components/Listar";
 import Criar from "./components/Criar";
+import BackupGlobalCard from "./components/BackupGlobalCard";
 
 export default function Home() {
   const { data: session, status } = useSession();
@@ -98,8 +99,8 @@ export default function Home() {
   return (
     <div>
       <Listar atualizar={atualizar} novoInventario={novoInventario} />
-      <div style={{ height: "250px" }}></div>
-      <hr />
+      <BackupGlobalCard />
+      <div style={{ height: "40px" }}></div>
       <hr />
       <Criar onUploadConcluido={handleUploadConcluido} />
     </div>
