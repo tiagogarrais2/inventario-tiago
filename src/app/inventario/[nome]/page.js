@@ -633,6 +633,8 @@ export default function InventarioPage({ params }) {
           >
             📧 Disparar Emails
           </Button>
+          {/* TEMPORARIAMENTE OCULTO: botões de backup em revisão de segurança */}
+          {false && (
           <div
             style={{
               margin: "14px 0",
@@ -709,6 +711,7 @@ export default function InventarioPage({ params }) {
               {backupStatus.aviso}
             </span>
           </div>
+          )}
           <Button
             onClick={handleDuplicarInventario}
             disabled={duplicandoInventario || excluindoInventario}
