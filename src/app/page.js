@@ -99,8 +99,7 @@ export default function Home() {
   return (
     <div>
       <Listar atualizar={atualizar} novoInventario={novoInventario} />
-      {/* TEMPORARIAMENTE OCULTO: falha de autorização no backup global (corrigir no backend) */}
-      {false && <BackupGlobalCard />}
+      <BackupGlobalCard />
       <div style={{ height: "40px" }}></div>
       <hr />
       <Criar onUploadConcluido={handleUploadConcluido} />

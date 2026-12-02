@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]/route";
 import prisma from "@/lib/db.js";
-import { InventarioService } from "@/lib/services.js";
+import { isAdminEmail } from "@/lib/admin.js";
+import { InventarioService, UsuarioService } from "@/lib/services.js";
 
 export async function GET(request) {
   const session = await getServerSession(authOptions);
@@ -20,6 +21,17 @@ export async function GET(request) {
 
   try {
     if (tipo === "global") {
+      // Apenas Administradores Gerais podem consultar o status do backup global
+      if (!isAdminEmail(session.user.email)) {
+        return NextResponse.json(
+          {
+            isAdmin: false,
+            error: "Acesso negado. Apenas Administradores Gerais podem acessar o status global.",
+          },
+          { status: 403 }
+        );
+      }
+
       // Buscar o log mais recente de backup global
       const ultimoLog = await prisma.auditLog.findFirst({
         where: {
@@ -36,6 +48,7 @@ export async function GET(request) {
       });
 
       return NextResponse.json({
+        isAdmin: true,
         tipo: "global",
         ultimoBackup: ultimoLog?.timestamp || null,
         usuario: ultimoLog?.usuario
@@ -53,8 +66,25 @@ export async function GET(request) {
         );
       }
 
-      // Buscar o inventário para ter o ID
+      // Buscar o inventário e validar se o usuário é proprietário ou Admin Geral
       const invObj = await InventarioService.findByName(nomeInventario);
+      if (!invObj) {
+        return NextResponse.json(
+          { error: "Inventário não encontrado." },
+          { status: 404 }
+        );
+      }
+
+      const usuario = await UsuarioService.findOrCreateFromSession(session.user);
+      const autorizado =
+        invObj.proprietarioId === usuario.id || isAdminEmail(session.user.email);
+
+      if (!autorizado) {
+        return NextResponse.json(
+          { error: "Acesso negado. Apenas o(a) administrador(a) do inventário pode consultar este status." },
+          { status: 403 }
+        );
+      }
 
       // Buscar o log mais recente de backup deste inventário específico
       const condicoes = [{ detalhes: { path: ["inventario"], equals: nomeInventario } }];

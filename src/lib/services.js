@@ -1,5 +1,6 @@
 import prisma from "./db.js";
 import nodemailer from "nodemailer";
+import { isAdminEmail } from "./admin.js";
 
 function sortByNomePtBr(items) {
   return items.sort((itemA, itemB) =>
@@ -882,6 +883,12 @@ class InventarioService {
   }
 
   static async gerarBackupGlobal(userEmail) {
+    if (!isAdminEmail(userEmail)) {
+      throw new Error(
+        "Acesso negado. Apenas Administradores Gerais podem gerar o backup global."
+      );
+    }
+
     const usuario = await UsuarioService.findByEmail(userEmail);
     if (!usuario) {
       throw new Error("Usuário não encontrado.");

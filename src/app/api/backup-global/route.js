@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "../auth/[...nextauth]/route";
 import { obterIP } from "../../lib/auditoria";
+import { isAdminEmail } from "../../../lib/admin.js";
 import {
   UsuarioService,
   InventarioService,
@@ -22,10 +23,31 @@ export async function GET(request) {
   const ip = obterIP(request);
   const userAgent = request.headers.get("user-agent") || "N/A";
 
+  // 2. Verificar se o usuário é Administrador Geral (política fail-closed)
+  if (!isAdminEmail(session.user.email)) {
+    await AuditoriaService.log("ACESSO_NEGADO_BACKUP_GLOBAL", session.user, {
+      ip,
+      motivo: "Usuário não está na lista ADMIN_EMAILS",
+      userAgent,
+    });
+
+    console.warn(
+      `[AUDITORIA SEGURANCA] Acesso negado ao backup global para ${session.user.email} (IP: ${ip})`
+    );
+
+    return NextResponse.json(
+      {
+        error:
+          "Acesso negado. Apenas Administradores Gerais do sistema têm permissão para baixar o backup global.",
+      },
+      { status: 403 }
+    );
+  }
+
   try {
     const usuario = await UsuarioService.findOrCreateFromSession(session.user);
 
-    // 2. Gerar o backup global de todos os inventários
+    // 3. Gerar o backup global de todos os inventários
     const backupData = await InventarioService.gerarBackupGlobal(
       session.user.email
     );

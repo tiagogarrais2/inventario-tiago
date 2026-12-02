@@ -5,6 +5,7 @@ import Button from "./Button";
 import { calcularStatusBackup } from "../lib/backupStatusHelper";
 
 export default function BackupGlobalCard() {
+  const [isAdmin, setIsAdmin] = useState(false);
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [gerandoBackup, setGerandoBackup] = useState(false);
   const [ultimoBackupISO, setUltimoBackupISO] = useState(null);
@@ -16,11 +17,19 @@ export default function BackupGlobalCard() {
       const res = await fetch("/api/backup-status?tipo=global");
       if (res.ok) {
         const data = await res.json();
-        setUltimoBackupISO(data.ultimoBackup);
-        setDetalhesBackup(data);
+        if (data.isAdmin) {
+          setIsAdmin(true);
+          setUltimoBackupISO(data.ultimoBackup);
+          setDetalhesBackup(data);
+        } else {
+          setIsAdmin(false);
+        }
+      } else {
+        setIsAdmin(false);
       }
     } catch (err) {
       console.error("Erro ao carregar status do backup global:", err);
+      setIsAdmin(false);
     } finally {
       setLoadingStatus(false);
     }
@@ -67,6 +76,11 @@ export default function BackupGlobalCard() {
       setGerandoBackup(false);
     }
   };
+
+  // Não renderiza nada para usuários que não são Administradores Gerais
+  if (!isAdmin) {
+    return null;
+  }
 
   const statusInfo = calcularStatusBackup(ultimoBackupISO);
 
