@@ -992,8 +992,7 @@ export default function LoteInventariarPage({ params }) {
     setTimeout(() => setCopiadoSucesso(false), 3000);
   };
 
-  // Limpar campos da sala concluída e preparar para a próxima sala
-  const handleLimparParaProximaSala = () => {
+  const limparDadosDaSala = () => {
     setTombosCampos([""]);
     setPreviewTombos({});
     setDetalhesPorTombo({});
@@ -1009,6 +1008,11 @@ export default function LoteInventariarPage({ params }) {
     setNumerosSemEtiquetaGerados([]);
     setProgressoAtual({ atual: 0, total: 0 });
     setCopiadoSucesso(false);
+  };
+
+  // Limpar campos da sala concluída e preparar para a próxima sala
+  const handleLimparParaProximaSala = () => {
+    limparDadosDaSala();
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -1711,6 +1715,9 @@ export default function LoteInventariarPage({ params }) {
                             key={s}
                             type="button"
                             onClick={() => {
+                              if (salaEncontrada && s !== salaEncontrada) {
+                                limparDadosDaSala();
+                              }
                               setSalaEncontrada(s);
                               localStorage.setItem("salaSelecionada", s);
                               setDropdownSalaAberto(false);
