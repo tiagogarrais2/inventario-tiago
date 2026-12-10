@@ -48,6 +48,11 @@ export default function LoteInventariarPage({ params }) {
   const [dropdownSalaAberto, setDropdownSalaAberto] = useState(false);
   const [filtroSala, setFiltroSala] = useState("");
   const dropdownSalaRef = useRef(null);
+  const [itensDaSala, setItensDaSala] = useState([]);
+  const [carregandoItensSala, setCarregandoItensSala] = useState(false);
+  const [filtroPilulaSala, setFiltroPilulaSala] = useState("");
+  const [ocultarJaInventariados, setOcultarJaInventariados] = useState(false);
+  const [painelPilulasAberto, setPainelPilulasAberto] = useState(true);
   const [statusInventario, setStatusInventario] = useState("Em Uso");
   const [estadoConservacao, setEstadoConservacao] = useState("Bom");
 
@@ -180,6 +185,138 @@ export default function LoteInventariarPage({ params }) {
 
     carregarListas();
   }, [nome, hasAccess, accessLoading]);
+
+  // Carregar tombos existentes na sala selecionada para pílulas clicáveis
+  const carregarItensDaSala = async (nomeSalaAlvo) => {
+    if (!hasAccess || !nome || !nomeSalaAlvo) {
+      setItensDaSala([]);
+      return;
+    }
+
+    setCarregandoItensSala(true);
+    try {
+      const res = await fetch(
+        `/api/inventario?inventario=${encodeURIComponent(nome)}&sala=${encodeURIComponent(nomeSalaAlvo)}&preview=1`
+      );
+      if (!res.ok) {
+        setItensDaSala([]);
+        return;
+      }
+      const dados = await res.json();
+      const lista = Array.isArray(dados) ? dados : [];
+      // Pendentes primeiro, depois já inventariados, ordenados por número
+      lista.sort((a, b) => {
+        const aInv = Boolean(a.dataInventario);
+        const bInv = Boolean(b.dataInventario);
+        if (aInv !== bInv) return aInv ? 1 : -1;
+        return String(a.numero || "").localeCompare(
+          String(b.numero || ""),
+          "pt-BR",
+          { numeric: true }
+        );
+      });
+      setItensDaSala(lista);
+
+      // Pré-popular cache de preview para clique instantâneo sem nova requisição
+      setPreviewTombos((prev) => {
+        const novo = { ...prev };
+        for (const item of lista) {
+          if (!item?.numero) continue;
+          novo[item.numero] = {
+            status: "encontrado",
+            descricao: item.descricao || "(Sem descrição cadastrada)",
+            sala: item.salaEncontrada || item.sala || "",
+            dataInventario: item.dataInventario || null,
+            cargaAtual: item.cargaAtual || "",
+            observacoesInventario: item.observacoesInventario || "",
+          };
+        }
+        return novo;
+      });
+    } catch (err) {
+      console.error("Erro ao carregar itens da sala:", err);
+      setItensDaSala([]);
+    } finally {
+      setCarregandoItensSala(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!hasAccess || accessLoading) return;
+    setFiltroPilulaSala("");
+    carregarItensDaSala(salaEncontrada);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [salaEncontrada, hasAccess, accessLoading, nome]);
+
+  const handleToggleTomboPilula = (itemSala) => {
+    const numero = String(itemSala?.numero || "").trim();
+    if (!numero || isSubmitting) return;
+
+    const jaNaLista = tombosUnicos.includes(numero);
+    if (jaNaLista) {
+      const restantes = tombosCampos.filter((t) => t.trim() !== numero);
+      if (restantes.length === 0 || restantes[restantes.length - 1].trim() !== "") {
+        restantes.push("");
+      }
+      setTombosCampos(restantes);
+      return;
+    }
+
+    setPreviewTombos((prev) => ({
+      ...prev,
+      [numero]: {
+        status: "encontrado",
+        descricao: itemSala.descricao || "(Sem descrição cadastrada)",
+        sala: itemSala.salaEncontrada || itemSala.sala || "",
+        dataInventario: itemSala.dataInventario || null,
+        cargaAtual: itemSala.cargaAtual || "",
+        observacoesInventario: itemSala.observacoesInventario || "",
+      },
+    }));
+
+    setTombosCampos((prev) => {
+      const preenchidos = prev.map((t) => t.trim()).filter(Boolean);
+      if (!preenchidos.includes(numero)) {
+        preenchidos.push(numero);
+      }
+      preenchidos.push("");
+      return preenchidos;
+    });
+  };
+
+  const handleAdicionarTodosPendentesSala = (itensPendentes) => {
+    if (!itensPendentes || itensPendentes.length === 0 || isSubmitting) return;
+
+    setPreviewTombos((prev) => {
+      const novo = { ...prev };
+      for (const item of itensPendentes) {
+        if (!item?.numero) continue;
+        novo[item.numero] = {
+          status: "encontrado",
+          descricao: item.descricao || "(Sem descrição cadastrada)",
+          sala: item.salaEncontrada || item.sala || "",
+          dataInventario: item.dataInventario || null,
+          cargaAtual: item.cargaAtual || "",
+          observacoesInventario: item.observacoesInventario || "",
+        };
+      }
+      return novo;
+    });
+
+    setTombosCampos((prev) => {
+      const preenchidos = prev.map((t) => t.trim()).filter(Boolean);
+      const setExistente = new Set(preenchidos);
+      for (const item of itensPendentes) {
+        const num = String(item.numero || "").trim();
+        if (num && !setExistente.has(num)) {
+          preenchidos.push(num);
+          setExistente.add(num);
+        }
+      }
+      preenchidos.push("");
+      return preenchidos;
+    });
+  };
 
   // Analisar e deduplicar tombos digitados/bipados nos campos individuais
   const { tombosUnicos, totalDigitados, duplicadosRemovidos, contagemPorTombo } =
@@ -845,6 +982,7 @@ export default function LoteInventariarPage({ params }) {
     setNumerosSemEtiquetaGerados(gerados);
     setResumo(contadores);
     setIsSubmitting(false);
+    carregarItensDaSala(salaEncontrada);
   };
 
   const handleCopiarNumerosGerados = () => {
@@ -1624,6 +1762,252 @@ export default function LoteInventariarPage({ params }) {
               )}
             </div>
           </div>
+
+          {salaEncontrada && (
+            <div
+              style={{
+                marginTop: "14px",
+                paddingTop: "12px",
+                borderTop: "1px dashed #cbd5e1",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "8px",
+                  marginBottom: painelPilulasAberto ? "8px" : 0,
+                }}
+              >
+                <div style={{ fontSize: "13px", fontWeight: "bold", color: "#1e293b" }}>
+                  📦 Tombos cadastrados nesta sala
+                  {!carregandoItensSala && itensDaSala.length > 0 && (
+                    <span
+                      style={{
+                        fontWeight: "normal",
+                        color: "#475569",
+                        marginLeft: "6px",
+                        fontSize: "12px",
+                      }}
+                    >
+                      ({itensDaSala.length} total •{" "}
+                      <strong style={{ color: "#0369a1" }}>
+                        {itensDaSala.filter((i) => !i.dataInventario).length} pendentes
+                      </strong>
+                      )
+                    </span>
+                  )}
+                </div>
+
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                  {itensDaSala.some((i) => !i.dataInventario) &&
+                    itensDaSala.some((i) => Boolean(i.dataInventario)) && (
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() =>
+                          setOcultarJaInventariados((prev) => !prev)
+                        }
+                        style={{
+                          width: "auto",
+                          marginBottom: 0,
+                          padding: "4px 8px",
+                          fontSize: "11px",
+                          backgroundColor: ocultarJaInventariados
+                            ? "#e0f2fe"
+                            : "#ffffff",
+                          color: "#0369a1",
+                          border: "1px solid #bae6fd",
+                          borderRadius: "4px",
+                          cursor: "pointer",
+                          fontWeight: "600",
+                        }}
+                      >
+                        {ocultarJaInventariados
+                          ? "👁️ Mostrar todos"
+                          : "🎯 Só pendentes"}
+                      </button>
+                    )}
+
+                  {itensDaSala.some(
+                    (i) =>
+                      !i.dataInventario &&
+                      !tombosUnicos.includes(String(i.numero || "").trim())
+                  ) && (
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() =>
+                        handleAdicionarTodosPendentesSala(
+                          itensDaSala.filter((i) => !i.dataInventario)
+                        )
+                      }
+                      style={{
+                        width: "auto",
+                        marginBottom: 0,
+                        padding: "4px 8px",
+                        fontSize: "11px",
+                        backgroundColor: "#f0fdf4",
+                        color: "#15803d",
+                        border: "1px solid #86efac",
+                        borderRadius: "4px",
+                        cursor: "pointer",
+                        fontWeight: "600",
+                      }}
+                    >
+                      + Adicionar pendentes
+                    </button>
+                  )}
+
+                  {itensDaSala.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setPainelPilulasAberto((prev) => !prev)}
+                      style={{
+                        width: "auto",
+                        marginBottom: 0,
+                        padding: "4px 8px",
+                        fontSize: "11px",
+                        backgroundColor: "#ffffff",
+                        color: "#475569",
+                        border: "1px solid #cbd5e1",
+                        borderRadius: "4px",
+                        cursor: "pointer",
+                        fontWeight: "600",
+                      }}
+                    >
+                      {painelPilulasAberto ? "▲ Recolher" : "▼ Expandir"}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {painelPilulasAberto && (
+                <>
+                  {carregandoItensSala ? (
+                    <div style={{ fontSize: "12px", color: "#64748b", padding: "6px 0" }}>
+                      ⏳ Carregando tombos da sala...
+                    </div>
+                  ) : itensDaSala.length === 0 ? (
+                    <div style={{ fontSize: "12px", color: "#64748b", padding: "4px 0" }}>
+                      Nenhum tombo cadastrado nesta sala ainda.
+                    </div>
+                  ) : (
+                    <>
+                      {itensDaSala.length > 10 && (
+                        <input
+                          type="text"
+                          value={filtroPilulaSala}
+                          onChange={(e) => setFiltroPilulaSala(e.target.value)}
+                          placeholder="🔍 Filtrar tombo nesta sala..."
+                          style={{
+                            width: "100%",
+                            maxWidth: "260px",
+                            boxSizing: "border-box",
+                            padding: "5px 8px",
+                            fontSize: "12px",
+                            border: "1px solid #cbd5e1",
+                            borderRadius: "4px",
+                            marginBottom: "8px",
+                            backgroundColor: "white",
+                          }}
+                        />
+                      )}
+
+                      <div
+                        style={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          gap: "6px",
+                          padding: "8px",
+                          backgroundColor: "#ffffff",
+                          border: "1px solid #e2e8f0",
+                          borderRadius: "6px",
+                        }}
+                      >
+                        {itensDaSala
+                          .filter((item) => {
+                            if (ocultarJaInventariados && item.dataInventario) {
+                              return false;
+                            }
+                            const termo = filtroPilulaSala.trim().toLowerCase();
+                            if (!termo) return true;
+                            return String(item.numero || "")
+                              .toLowerCase()
+                              .includes(termo);
+                          })
+                          .map((item) => {
+                            const num = String(item.numero || "").trim();
+                            const selecionado = tombosUnicos.includes(num);
+                            const jaInventariado = Boolean(item.dataInventario);
+
+                            return (
+                              <button
+                                key={num}
+                                type="button"
+                                disabled={isSubmitting}
+                                onClick={() => handleToggleTomboPilula(item)}
+                                title={
+                                  item.descricao ||
+                                  "Clique para adicionar/remover da lista"
+                                }
+                                style={{
+                                  width: "auto",
+                                  marginBottom: 0,
+                                  padding: "5px 10px",
+                                  borderRadius: "999px",
+                                  fontFamily: "monospace",
+                                  fontSize: "13px",
+                                  fontWeight: selecionado ? "700" : "600",
+                                  cursor: isSubmitting
+                                    ? "not-allowed"
+                                    : "pointer",
+                                  border: selecionado
+                                    ? "1px solid #0284c7"
+                                    : jaInventariado
+                                      ? "1px solid #86efac"
+                                      : "1px solid #7dd3fc",
+                                  backgroundColor: selecionado
+                                    ? "#0284c7"
+                                    : jaInventariado
+                                      ? "#f0fdf4"
+                                      : "#f0f9ff",
+                                  color: selecionado
+                                    ? "#ffffff"
+                                    : jaInventariado
+                                      ? "#15803d"
+                                      : "#0369a1",
+                                  transition: "all 0.15s ease",
+                                }}
+                              >
+                                {selecionado
+                                  ? `✓ ${num}`
+                                  : jaInventariado
+                                    ? `✅ ${num}`
+                                    : num}
+                              </button>
+                            );
+                          })}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: "11px",
+                          color: "#64748b",
+                          marginTop: "5px",
+                        }}
+                      >
+                        Toque em um tombo para adicioná-lo ou removê-lo da lista
+                        abaixo. (Azul claro = pendente • Verde = já inventariado •
+                        Azul escuro = na lista)
+                      </div>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          )}
         </div>
 
         {/* BLOCO 2: Entrada rápida de tombos e sem etiqueta */}

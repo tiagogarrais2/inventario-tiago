@@ -25,6 +25,7 @@ export async function GET(request) {
   const tombo = searchParams.get("tombo");
   const serie = searchParams.get("serie");
   const busca = searchParams.get("busca");
+  const sala = searchParams.get("sala");
   const origem = searchParams.get("origem");
   const formato = searchParams.get("formato");
   const isPreview = searchParams.get("preview") === "1";
@@ -171,6 +172,21 @@ export async function GET(request) {
       );
 
       return NextResponse.json(itemComCorrecoes);
+    }
+
+    // Se foi solicitada listagem rápida por sala (pré-visualização leve)
+    if (sala) {
+      const itensSala = await ItemInventarioService.listBySalaPreview(
+        nomeInventario,
+        sala
+      );
+      if (itensSala === null) {
+        return NextResponse.json(
+          { error: "Inventário não encontrado." },
+          { status: 404 }
+        );
+      }
+      return NextResponse.json(itensSala);
     }
 
     // Se foi solicitada busca por descrição

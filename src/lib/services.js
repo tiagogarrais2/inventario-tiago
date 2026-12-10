@@ -1055,6 +1055,39 @@ class ItemInventarioService {
     }
   }
 
+  static async listBySalaPreview(nomeInventario, nomeSala) {
+    try {
+      const inventario = await InventarioService.findByName(nomeInventario);
+      if (!inventario) {
+        return null;
+      }
+
+      return await prisma.itemInventario.findMany({
+        where: {
+          inventarioId: inventario.id,
+          OR: [
+            { salaEncontrada: nomeSala },
+            { AND: [{ salaEncontrada: null }, { sala: nomeSala }] },
+            { AND: [{ salaEncontrada: "" }, { sala: nomeSala }] },
+          ],
+        },
+        select: {
+          numero: true,
+          descricao: true,
+          sala: true,
+          salaEncontrada: true,
+          dataInventario: true,
+          cargaAtual: true,
+          observacoesInventario: true,
+        },
+        orderBy: { numero: "asc" },
+      });
+    } catch (error) {
+      console.error(`Erro em listBySalaPreview:`, error);
+      throw error;
+    }
+  }
+
   static async create(nomeInventario, dados, dadosExtras = null) {
     const inventario = await InventarioService.findByName(nomeInventario);
     if (!inventario) throw new Error("Inventário não encontrado");
