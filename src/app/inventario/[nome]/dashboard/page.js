@@ -51,7 +51,10 @@ function InventarioDashboardClient({ nomeInventario }) {
   const [dados, setDados] = useState(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState(null);
-  const [ordenacaoSala, setOrdenacaoSala] = useState("nome-asc");
+  const [ordenacaoSala, setOrdenacaoSala] = useState("pendentes-desc");
+  const [buscaSala, setBuscaSala] = useState("");
+  const [filtroStatusSala, setFiltroStatusSala] = useState("todas");
+  const [ocultarSalasVazias, setOcultarSalasVazias] = useState(false);
 
   const buscarDadosDashboard = useCallback(async () => {
     try {
@@ -127,8 +130,20 @@ function InventarioDashboardClient({ nomeInventario }) {
     if (!salas || salas.length === 0) return salas;
 
     const salasOrdenadas = [...salas];
+    const getPendentes = (s) =>
+      Math.max(0, (s.totalItens || 0) - (s.itensInventariados || 0));
 
     switch (ordenacaoSala) {
+      case "pendentes-desc":
+        return salasOrdenadas.sort((a, b) => {
+          const diff = getPendentes(b) - getPendentes(a);
+          return diff !== 0 ? diff : a.nome.localeCompare(b.nome);
+        });
+      case "pendentes-asc":
+        return salasOrdenadas.sort((a, b) => {
+          const diff = getPendentes(a) - getPendentes(b);
+          return diff !== 0 ? diff : a.nome.localeCompare(b.nome);
+        });
       case "nome-asc":
         return salasOrdenadas.sort((a, b) => a.nome.localeCompare(b.nome));
       case "nome-desc":
@@ -152,6 +167,46 @@ function InventarioDashboardClient({ nomeInventario }) {
       default:
         return salasOrdenadas.sort((a, b) => a.nome.localeCompare(b.nome));
     }
+  };
+
+  const filtrarEOrdenarSalas = (salas) => {
+    if (!salas || salas.length === 0) return [];
+
+    const termo = buscaSala.trim().toLowerCase();
+    const filtradas = salas.filter((sala) => {
+      const total = sala.totalItens || 0;
+      const inv = sala.itensInventariados || 0;
+      const pendentes = Math.max(0, total - inv);
+
+      if (ocultarSalasVazias && total === 0) return false;
+
+      if (termo && !(sala.nome || "").toLowerCase().includes(termo)) {
+        return false;
+      }
+
+      if (filtroStatusSala === "com-pendencias" && pendentes === 0) {
+        return false;
+      }
+      if (filtroStatusSala === "nao-iniciadas" && (total === 0 || inv > 0)) {
+        return false;
+      }
+      if (
+        filtroStatusSala === "em-andamento" &&
+        (total === 0 || inv === 0 || pendentes === 0)
+      ) {
+        return false;
+      }
+      if (
+        filtroStatusSala === "concluidas" &&
+        (total === 0 || pendentes > 0)
+      ) {
+        return false;
+      }
+
+      return true;
+    });
+
+    return ordenarSalas(filtradas);
   };
 
   // Loading state
@@ -276,10 +331,39 @@ function InventarioDashboardClient({ nomeInventario }) {
             style={{
               display: "flex",
               flexDirection: "column",
-              gap: "16px",
-              padding: "24px 0",
+              gap: "12px",
+              padding: "16px 0 24px 0",
             }}
           >
+            {/* Barra de navegação superior */}
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "10px",
+              }}
+            >
+              <a
+                href={`/inventario/${nomeInventario}`}
+                style={{
+                  color: "#007bff",
+                  textDecoration: "none",
+                  fontWeight: "600",
+                  fontSize: "14px",
+                }}
+              >
+                ← Voltar para o Inventário
+              </a>
+              <span style={{ fontSize: "13px", color: "#6c757d" }}>
+                Inventário:{" "}
+                <strong>
+                  {dados?.inventario?.nomeExibicao || nomeInventario}
+                </strong>
+              </span>
+            </div>
+
             <div style={{ textAlign: "center" }}>
               <h1
                 style={{
@@ -301,26 +385,6 @@ function InventarioDashboardClient({ nomeInventario }) {
                 Proprietário: {dados?.inventario?.proprietario} | Criado em:{" "}
                 {formatarData(dados?.inventario?.criadoEm)}
               </p>
-            </div>
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "center",
-                gap: "12px",
-                flexWrap: "wrap",
-              }}
-            >
-              <Button
-                onClick={() => router.push(`/inventario/${nomeInventario}`)}
-              >
-                📋 Inventário
-              </Button>
-              <Button
-                onClick={() => router.push(`/relatorio/${nomeInventario}`)}
-              >
-                📊 Todos os itens organizados por sala
-              </Button>
-              <Button onClick={() => router.push("/")}>🏠 Início</Button>
             </div>
           </div>
         </div>
@@ -602,7 +666,7 @@ function InventarioDashboardClient({ nomeInventario }) {
                 color: "var(--text-color)",
               }}
             >
-              Últimos 14 dias
+              Últimos 7 dias
             </div>
           </div>
 
@@ -708,7 +772,7 @@ function InventarioDashboardClient({ nomeInventario }) {
                     margin: "0 0 16px 0",
                   }}
                 >
-                  Itens conferidos dia a dia (Últimas 2 semanas)
+                  Itens conferidos dia a dia (Últimos 7 dias)
                 </h4>
 
                 {(() => {
@@ -729,7 +793,7 @@ function InventarioDashboardClient({ nomeInventario }) {
                           fontSize: "13px",
                         }}
                       >
-                        Nenhum item foi inventariado nos últimos 14 dias.
+                        Nenhum item foi inventariado nos últimos 7 dias.
                       </div>
                     );
                   }
@@ -870,44 +934,78 @@ function InventarioDashboardClient({ nomeInventario }) {
               </h2>
 
               <div
-                style={{ display: "flex", alignItems: "center", gap: "8px" }}
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: "10px",
+                  width: "100%",
+                }}
               >
-                <label
+                <input
+                  type="text"
+                  value={buscaSala}
+                  onChange={(e) => setBuscaSala(e.target.value)}
+                  placeholder="🔍 Filtrar sala por nome..."
                   style={{
-                    fontSize: "14px",
-                    fontWeight: "500",
-                    color: "var(--text-color)",
-                    opacity: 0.7,
+                    flex: "1 1 180px",
+                    minWidth: 0,
+                    padding: "6px 10px",
+                    borderRadius: "4px",
+                    border: "1px solid var(--border-color)",
+                    backgroundColor: "white",
+                    fontSize: "13px",
+                    marginBottom: 0,
                   }}
-                >
-                  Ordenar por:
-                </label>
+                />
+
                 <select
-                  value={ordenacaoSala}
-                  onChange={(e) => setOrdenacaoSala(e.target.value)}
+                  value={filtroStatusSala}
+                  onChange={(e) => setFiltroStatusSala(e.target.value)}
+                  aria-label="Filtrar situação das salas"
                   style={{
-                    padding: "6px 12px",
+                    flex: "1 1 160px",
+                    minWidth: 0,
+                    padding: "6px 10px",
                     borderRadius: "4px",
                     border: "1px solid var(--border-color)",
                     backgroundColor: "white",
                     color: "var(--text-color)",
-                    fontSize: "14px",
-                    minWidth: "200px",
+                    fontSize: "13px",
                     cursor: "pointer",
-                    boxShadow: "0 1px 3px rgba(0, 0, 0, 0.1)",
-                    outline: "none",
-                    transition: "border-color 0.2s, box-shadow 0.2s",
-                  }}
-                  onFocus={(e) => {
-                    e.target.style.borderColor = "var(--primary-color)";
-                    e.target.style.boxShadow =
-                      "0 0 0 2px rgba(59, 130, 246, 0.1)";
-                  }}
-                  onBlur={(e) => {
-                    e.target.style.borderColor = "var(--border-color)";
-                    e.target.style.boxShadow = "0 1px 3px rgba(0, 0, 0, 0.1)";
+                    marginBottom: 0,
                   }}
                 >
+                  <option value="todas">Situação: Todas</option>
+                  <option value="com-pendencias">⏳ Com pendências</option>
+                  <option value="nao-iniciadas">🔴 Não iniciadas (0%)</option>
+                  <option value="em-andamento">🟡 Em andamento (1–99%)</option>
+                  <option value="concluidas">✅ Concluídas (100%)</option>
+                </select>
+
+                <select
+                  value={ordenacaoSala}
+                  onChange={(e) => setOrdenacaoSala(e.target.value)}
+                  aria-label="Ordenar salas"
+                  style={{
+                    flex: "1 1 190px",
+                    minWidth: 0,
+                    padding: "6px 10px",
+                    borderRadius: "4px",
+                    border: "1px solid var(--border-color)",
+                    backgroundColor: "white",
+                    color: "var(--text-color)",
+                    fontSize: "13px",
+                    cursor: "pointer",
+                    marginBottom: 0,
+                  }}
+                >
+                  <option value="pendentes-desc">
+                    Ordenar: Pendentes (Maior → Menor)
+                  </option>
+                  <option value="pendentes-asc">
+                    Ordenar: Pendentes (Menor → Maior)
+                  </option>
                   <option value="nome-asc">Nome (A → Z)</option>
                   <option value="nome-desc">Nome (Z → A)</option>
                   <option value="progresso-desc">
@@ -929,11 +1027,74 @@ function InventarioDashboardClient({ nomeInventario }) {
                     Inventariados (Menor → Maior)
                   </option>
                 </select>
+
+                <label
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    fontSize: "12px",
+                    color: "var(--text-color)",
+                    cursor: "pointer",
+                    userSelect: "none",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={ocultarSalasVazias}
+                    onChange={(e) => setOcultarSalasVazias(e.target.checked)}
+                    style={{ width: "auto", marginBottom: 0 }}
+                  />
+                  Ocultar vazias (0/0)
+                </label>
+
+                {(buscaSala.trim() ||
+                  filtroStatusSala !== "todas" ||
+                  ocultarSalasVazias) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBuscaSala("");
+                      setFiltroStatusSala("todas");
+                      setOcultarSalasVazias(false);
+                    }}
+                    style={{
+                      width: "auto",
+                      marginBottom: 0,
+                      padding: "5px 10px",
+                      fontSize: "12px",
+                      backgroundColor: "#64748b",
+                      color: "white",
+                      border: "none",
+                      borderRadius: "4px",
+                      cursor: "pointer",
+                    }}
+                  >
+                    ✕ Limpar
+                  </button>
+                )}
               </div>
             </div>
           </div>
           <div style={{ padding: "24px" }}>
-            {dados?.salas && dados.salas.length > 0 ? (
+            {dados?.salas && dados.salas.length > 0 ? (() => {
+              const salasFiltradas = filtrarEOrdenarSalas(dados.salas);
+              if (salasFiltradas.length === 0) {
+                return (
+                  <p
+                    style={{
+                      color: "var(--text-color)",
+                      opacity: 0.65,
+                      fontSize: "14px",
+                      textAlign: "center",
+                      padding: "16px 0",
+                    }}
+                  >
+                    Nenhuma sala corresponde aos filtros selecionados.
+                  </p>
+                );
+              }
+              return (
               <div
                 style={{
                   display: "flex",
@@ -941,14 +1102,20 @@ function InventarioDashboardClient({ nomeInventario }) {
                   gap: "16px",
                 }}
               >
-                {ordenarSalas(dados.salas).map((sala, index) => (
+                {salasFiltradas.map((sala, index) => {
+                  const pendentes = Math.max(
+                    0,
+                    (sala.totalItens || 0) - (sala.itensInventariados || 0)
+                  );
+                  return (
                   <div
-                    key={index}
+                    key={sala.nome || index}
                     className="sala-item"
                     style={{
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "space-between",
+                      gap: "12px",
                     }}
                   >
                     <div style={{ flex: 1, minWidth: 0 }}>
@@ -957,9 +1124,9 @@ function InventarioDashboardClient({ nomeInventario }) {
                           fontSize: "14px",
                           fontWeight: "500",
                           color: "var(--text-color)",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
+                          wordBreak: "break-word",
+                          overflowWrap: "anywhere",
+                          marginBottom: "4px",
                         }}
                       >
                         {sala.nome}
@@ -994,7 +1161,7 @@ function InventarioDashboardClient({ nomeInventario }) {
                           style={{
                             fontSize: "12px",
                             color: "var(--text-color)",
-                            opacity: 0.5,
+                            opacity: 0.65,
                             width: "48px",
                             textAlign: "right",
                           }}
@@ -1003,20 +1170,42 @@ function InventarioDashboardClient({ nomeInventario }) {
                         </span>
                       </div>
                     </div>
-                    <div style={{ marginLeft: "16px", textAlign: "right" }}>
+                    <div style={{ textAlign: "right", flexShrink: 0 }}>
                       <p
                         style={{
                           fontSize: "14px",
                           color: "var(--text-color)",
+                          marginBottom: 0,
+                          fontWeight: "600",
                         }}
                       >
                         {sala.itensInventariados}/{sala.totalItens}
                       </p>
+                      <span
+                        style={{
+                          fontSize: "11px",
+                          color:
+                            pendentes > 0
+                              ? "#dc2626"
+                              : sala.totalItens > 0
+                                ? "#16a34a"
+                                : "#64748b",
+                          fontWeight: "500",
+                        }}
+                      >
+                        {pendentes > 0
+                          ? `faltam ${pendentes}`
+                          : sala.totalItens > 0
+                            ? "concluída"
+                            : "vazia"}
+                      </span>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
-            ) : (
+              );
+            })() : (
               <p
                 style={{
                   color: "var(--text-color)",

@@ -596,7 +596,12 @@ export default function InventarioPage({ params }) {
 
       <div style={{ marginBottom: "24px" }}>
         <Button onClick={() => router.push(`/inventario/${nome}/inventariar`)}>
-          📝 Realizar Inventário
+          📝 Inventário Unitário
+        </Button>
+        <Button
+          onClick={() => router.push(`/inventario/${nome}/lote-inventariar`)}
+        >
+          📋 Inventário em Lote
         </Button>
         <Button
           onClick={() => router.push(`/relatorio-por-servidor/${nome}?meus=true`)}

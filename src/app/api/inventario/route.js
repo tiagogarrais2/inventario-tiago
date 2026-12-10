@@ -27,6 +27,7 @@ export async function GET(request) {
   const busca = searchParams.get("busca");
   const origem = searchParams.get("origem");
   const formato = searchParams.get("formato");
+  const isPreview = searchParams.get("preview") === "1";
   const solicitacaoExportacaoJson =
     origem === "relatorios" && formato === "json-completo";
 
@@ -76,6 +77,12 @@ export async function GET(request) {
             { status: 404 }
           );
         }
+
+        // Modo preview (conferência rápida em lote): retorna apenas os dados básicos do item,
+        // evitando queries de correções e gravação de AuditLog para cada conferência.
+        if (isPreview) {
+          return NextResponse.json(item);
+        }
       } catch (error) {
         console.error(`Erro ao buscar item:`, error);
         return NextResponse.json(
@@ -123,6 +130,12 @@ export async function GET(request) {
             { error: "Item não encontrado." },
             { status: 404 }
           );
+        }
+
+        // Modo preview (conferência rápida em lote): retorna apenas os dados básicos do item,
+        // evitando queries de correções e gravação de AuditLog para cada conferência.
+        if (isPreview) {
+          return NextResponse.json(item);
         }
       } catch (error) {
         console.error(`Erro ao buscar item por série:`, error);

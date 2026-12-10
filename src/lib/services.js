@@ -456,12 +456,12 @@ class InventarioService {
             dataInventario: { gte: inicio30Dias },
           },
         }),
-        // Buscar itens dos últimos 14 dias para compor o histórico dia a dia
+        // Buscar itens dos últimos 7 dias para compor o histórico dia a dia
         prisma.itemInventario.findMany({
           where: {
             inventarioId,
             dataInventario: {
-              gte: new Date(inicioHoje.getTime() - 13 * 24 * 60 * 60 * 1000),
+              gte: new Date(inicioHoje.getTime() - 6 * 24 * 60 * 60 * 1000),
             },
           },
           select: {
@@ -470,9 +470,9 @@ class InventarioService {
         }),
       ]);
 
-      // Agrupar contagem por dia para os últimos 14 dias
+      // Agrupar contagem por dia para os últimos 7 dias
       const contagemPorDiaMap = {};
-      for (let i = 13; i >= 0; i--) {
+      for (let i = 6; i >= 0; i--) {
         const d = new Date(inicioHoje.getTime() - i * 24 * 60 * 60 * 1000);
         const chaveDia = d.toISOString().split("T")[0]; // YYYY-MM-DD
         contagemPorDiaMap[chaveDia] = 0;

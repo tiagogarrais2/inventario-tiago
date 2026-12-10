@@ -426,26 +426,37 @@ export default function InventariarPage({ params }) {
         </div>
       )}
 
+      {/* Barra de navegação superior */}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          marginBottom: "16px",
+          flexWrap: "wrap",
+          gap: "10px",
+        }}
+      >
+        <a
+          href={`/inventario/${nome}`}
+          style={{
+            color: "#007bff",
+            textDecoration: "none",
+            fontWeight: "600",
+            fontSize: "14px",
+          }}
+        >
+          ← Voltar para o Inventário
+        </a>
+        <span style={{ fontSize: "13px", color: "#6c757d" }}>
+          Inventário: <strong>{nomeExibicao || nome}</strong>
+        </span>
+      </div>
+
       {/* Cabeçalho */}
       <div>
-        <h1>
-          <a
-            href={`/inventario/${nome}`}
-            style={{
-              color: "#007bff",
-              textDecoration: "none",
-              cursor: "pointer",
-            }}
-            onMouseEnter={(e) => {
-              e.target.style.textDecoration = "underline";
-            }}
-            onMouseLeave={(e) => {
-              e.target.style.textDecoration = "none";
-            }}
-            title="Voltar ao inventário"
-          >
-            {nomeExibicao || nome}
-          </a>
+        <h1 style={{ margin: "0 0 12px 0", fontSize: "24px", color: "#1e293b" }}>
+          📝 Inventário Unitário
         </h1>
       </div>
 

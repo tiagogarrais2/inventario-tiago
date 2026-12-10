@@ -21,11 +21,11 @@ export async function POST(request) {
   }
 
   try {
-    const { nome, ...itemData } = await request.json();
+    const { nome, gerarNumeroSemEtiqueta, ...itemData } = await request.json();
 
     console.log(`📝 Iniciando cadastro de item no inventário: ${nome}`);
     console.log(`👤 Usuário: ${session.user.email}`);
-    console.log(`📋 Dados do item:`, itemData);
+    console.log(`📋 Dados do item:`, { gerarNumeroSemEtiqueta, ...itemData });
 
     // Verificar se o inventário existe
     const inventario = await InventarioService.findByName(nome);
@@ -52,8 +52,8 @@ export async function POST(request) {
       );
     }
 
-    // Verificar se já existe item com este número
-    if (itemData.NUMERO) {
+    // Verificar se já existe item com este número (quando informado manualmente)
+    if (!gerarNumeroSemEtiqueta && itemData.NUMERO) {
       const existingItem = await ItemInventarioService.findByNumero(
         nome,
         itemData.NUMERO
@@ -72,8 +72,7 @@ export async function POST(request) {
     const usuario = await UsuarioService.findOrCreateFromSession(session.user);
 
     // Preparar dados do item para o banco (mantendo formato esperado pelo service)
-    const itemParaBanco = {
-      NUMERO: itemData.NUMERO?.toString() || "",
+    const baseItemParaBanco = {
       STATUS: itemData.STATUS || "",
       ED: itemData.ED || "",
       "CONTA CONTABIL": itemData["CONTA CONTABIL"] || "",
@@ -97,16 +96,54 @@ export async function POST(request) {
       "ESTADO DE CONSERVAÇÃO": itemData["ESTADO DE CONSERVAÇÃO"] || "",
     };
 
-    console.log(`💾 Salvando item no banco:`, itemParaBanco);
+    let numeroFinal = itemData.NUMERO?.toString() || "";
+    let novoItem = null;
 
-    // Criar o item no banco
-    const novoItem = await ItemInventarioService.create(nome, itemParaBanco);
+    if (gerarNumeroSemEtiqueta) {
+      // Geração segura com retry automático em caso de colisão concorrente (P2002)
+      const MAX_TENTATIVAS = 5;
+      let candidato =
+        await ItemInventarioService.findProximoNumeroSemEtiqueta(nome);
+
+      for (let tentativa = 1; tentativa <= MAX_TENTATIVAS; tentativa++) {
+        try {
+          const itemParaBanco = {
+            ...baseItemParaBanco,
+            NUMERO: candidato,
+          };
+          novoItem = await ItemInventarioService.create(nome, itemParaBanco);
+          numeroFinal = candidato;
+          break;
+        } catch (createError) {
+          const isUniqueCollision =
+            createError?.code === "P2002" ||
+            String(createError?.message || "").includes("Unique constraint");
+
+          if (isUniqueCollision && tentativa < MAX_TENTATIVAS) {
+            const sufixoAtual = parseInt(candidato.slice(5), 10) || 0;
+            candidato = "99999" + (sufixoAtual + 1);
+            console.warn(
+              `⚠️ Colisão no número sem etiqueta, tentando ${candidato} (tentativa ${tentativa + 1}/${MAX_TENTATIVAS})`
+            );
+            continue;
+          }
+          throw createError;
+        }
+      }
+    } else {
+      const itemParaBanco = {
+        ...baseItemParaBanco,
+        NUMERO: numeroFinal,
+      };
+      console.log(`💾 Salvando item no banco:`, itemParaBanco);
+      novoItem = await ItemInventarioService.create(nome, itemParaBanco);
+    }
 
     console.log(`✅ Item criado com sucesso:`, novoItem);
 
-    // Se o item foi cadastrado durante inventário (tem NUMERO pré-preenchido),
+    // Se o item foi cadastrado durante inventário (tem NUMERO gerado/informado),
     // marcar automaticamente como inventariado E como cadastrado durante inventário
-    if (itemData.NUMERO && itemData.SALA) {
+    if (numeroFinal && itemData.SALA) {
       console.log(
         `📋 Item cadastrado durante inventário - marcando como inventariado e com flag especial`
       );
@@ -115,13 +152,14 @@ export async function POST(request) {
         dataInventario: new Date().toISOString(),
         salaEncontrada: itemData.SALA,
         statusInventario: itemData.STATUS || "Em Uso",
+        observacoesInventario: itemData.observacoes?.trim() || null,
         inventarianteId: usuario.id,
         cadastradoDuranteInventario: true,
       };
 
       const itemAtualizado = await ItemInventarioService.updateInventario(
         nome,
-        itemData.NUMERO,
+        numeroFinal,
         updateData,
         session.user.email
       );
@@ -137,18 +175,20 @@ export async function POST(request) {
       "add_item",
       session.user,
       {
-        numero: itemData.NUMERO,
+        numero: numeroFinal,
         descricao: itemData.DESCRICAO,
         item_id: novoItem.id,
+        semEtiqueta: Boolean(gerarNumeroSemEtiqueta),
       },
       nome
     );
 
-    console.log(`📋 Log de auditoria registrado para item ${itemData.NUMERO}`);
+    console.log(`📋 Log de auditoria registrado para item ${numeroFinal}`);
 
     return NextResponse.json(
       {
         success: true,
+        numero: numeroFinal,
         item: novoItem,
       },
       { status: 200 }

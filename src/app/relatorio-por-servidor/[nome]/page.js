@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Button from "../../components/Button";
@@ -26,6 +26,9 @@ export default function RelatorioPorServidorPage({ params }) {
     useState(!filtrarMeus);
   const [meusServidoresNomes, setMeusServidoresNomes] = useState([]);
   const [avisoSemServidor, setAvisoSemServidor] = useState(false);
+  const [mostrarConfetes, setMostrarConfetes] = useState(false);
+  const confetesDisparadosRef = useRef(false);
+  const canvasConfetesRef = useRef(null);
   const [modalAberto, setModalAberto] = useState(false);
   const { modalRef: modalInventarioRef } = useFocusTrap({
     isOpen: modalAberto,
@@ -53,6 +56,11 @@ export default function RelatorioPorServidorPage({ params }) {
   const [itemSelecionado, setItemSelecionado] = useState(null);
   const [salas, setSalas] = useState([]);
   const [filtroInventario, setFiltroInventario] = useState("todos");
+  const [buscaTexto, setBuscaTexto] = useState("");
+  const [filtroSala, setFiltroSala] = useState("");
+  const [ordenacaoItens, setOrdenacaoItens] = useState(
+    filtrarMeus ? "pendentes-primeiro" : "padrao"
+  );
   const [ordenacao, setOrdenacao] = useState("alfabetica");
   const [ordenacaoDropdown, setOrdenacaoDropdown] = useState("alfabetica");
   const [formData, setFormData] = useState({
@@ -525,6 +533,99 @@ export default function RelatorioPorServidorPage({ params }) {
     }
   };
 
+  // Contadores gerais (ou apenas do servidor logado quando em "Meu Inventário")
+  const totalGeral = filtrarMeus
+    ? meusServidoresNomes.flatMap((s) => itensPorServidor[s] || [])
+    : Object.values(itensPorServidor).flat();
+  const totalInventariados = totalGeral.filter((i) => i.dataInventario).length;
+  const totalNaoInventariados = totalGeral.length - totalInventariados;
+  const totalJustificados = totalGeral.filter(
+    (i) => !i.dataInventario && i.justificativa
+  ).length;
+  const concluido100Porcento =
+    !loading &&
+    !accessLoading &&
+    status === "authenticated" &&
+    hasAccess &&
+    filtrarMeus &&
+    meusServidoresNomes.length > 0 &&
+    totalGeral.length > 0 &&
+    totalInventariados === totalGeral.length;
+
+  useEffect(() => {
+    if (concluido100Porcento && !confetesDisparadosRef.current) {
+      confetesDisparadosRef.current = true;
+      setMostrarConfetes(true);
+    }
+  }, [concluido100Porcento]);
+
+  useEffect(() => {
+    if (!mostrarConfetes) return;
+    const canvas = canvasConfetesRef.current;
+    if (!canvas) return;
+
+    const ctx = canvas.getContext("2d");
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    const cores = [
+      "#28a745",
+      "#007bff",
+      "#ffc107",
+      "#e83e8c",
+      "#17a2b8",
+      "#fd7e14",
+    ];
+    const particulas = Array.from({ length: 120 }, () => ({
+      x: Math.random() * canvas.width,
+      y: Math.random() * -canvas.height * 0.6,
+      w: 6 + Math.random() * 6,
+      h: 4 + Math.random() * 5,
+      vx: (Math.random() - 0.5) * 3,
+      vy: 2.5 + Math.random() * 3.5,
+      rotacao: Math.random() * Math.PI * 2,
+      vRot: (Math.random() - 0.5) * 0.15,
+      cor: cores[Math.floor(Math.random() * cores.length)],
+    }));
+
+    let animId;
+    const inicio = performance.now();
+    const DURACAO_MS = 3800;
+
+    const animar = (agora) => {
+      const decorrido = agora - inicio;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const alpha =
+        decorrido > DURACAO_MS - 800
+          ? Math.max(0, (DURACAO_MS - decorrido) / 800)
+          : 1;
+      ctx.globalAlpha = alpha;
+
+      for (const p of particulas) {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.rotacao += p.vRot;
+
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rotacao);
+        ctx.fillStyle = p.cor;
+        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+        ctx.restore();
+      }
+
+      if (decorrido < DURACAO_MS) {
+        animId = requestAnimationFrame(animar);
+      } else {
+        setMostrarConfetes(false);
+      }
+    };
+
+    animId = requestAnimationFrame(animar);
+    return () => cancelAnimationFrame(animId);
+  }, [mostrarConfetes]);
+
   // Loading de autenticação
   if (status === "loading" || accessLoading) {
     return (
@@ -586,26 +687,86 @@ export default function RelatorioPorServidorPage({ params }) {
     setServidoresFiltrados([]);
   };
 
-  // Função para filtrar itens por status de inventário
-  const filtrarItens = (itens) => {
-    if (filtroInventario === "inventariados")
-      return itens.filter((i) => i.dataInventario);
-    if (filtroInventario === "naoInventariados")
-      return itens.filter((i) => !i.dataInventario);
-    if (filtroInventario === "justificados")
-      return itens.filter((i) => !i.dataInventario && i.justificativa);
-    if (filtroInventario === "pendentesSemJustificativa")
-      return itens.filter((i) => !i.dataInventario && !i.justificativa);
-    return itens;
-  };
+  // Salas presentes nos bens exibidos no resumo (com contagem)
+  const salasDisponiveis = (() => {
+    const mapa = {};
+    for (const item of totalGeral) {
+      const s = (item.salaEncontrada || item.sala || "Sem sala definida").trim();
+      mapa[s] = (mapa[s] || 0) + 1;
+    }
+    return Object.entries(mapa).sort((a, b) =>
+      a[0].localeCompare(b[0], "pt-BR", { numeric: true })
+    );
+  })();
 
-  // Contadores gerais
-  const totalGeral = Object.values(itensPorServidor).flat();
-  const totalInventariados = totalGeral.filter((i) => i.dataInventario).length;
-  const totalNaoInventariados = totalGeral.length - totalInventariados;
-  const totalJustificados = totalGeral.filter(
-    (i) => !i.dataInventario && i.justificativa
-  ).length;
+  // Função para filtrar e ordenar itens
+  const filtrarItens = (itens) => {
+    let resultado = [...itens];
+
+    if (filtroInventario === "inventariados")
+      resultado = resultado.filter((i) => i.dataInventario);
+    else if (filtroInventario === "naoInventariados")
+      resultado = resultado.filter((i) => !i.dataInventario);
+    else if (filtroInventario === "justificados")
+      resultado = resultado.filter((i) => !i.dataInventario && i.justificativa);
+    else if (filtroInventario === "pendentesSemJustificativa")
+      resultado = resultado.filter((i) => !i.dataInventario && !i.justificativa);
+
+    if (filtroSala) {
+      resultado = resultado.filter(
+        (i) =>
+          (i.salaEncontrada || i.sala || "Sem sala definida").trim() ===
+          filtroSala
+      );
+    }
+
+    if (buscaTexto.trim()) {
+      const termo = buscaTexto.trim().toLowerCase();
+      resultado = resultado.filter((i) => {
+        const num = (i.numero || "").toLowerCase();
+        const desc = (i.descricao || "").toLowerCase();
+        const salaOrig = (i.sala || "").toLowerCase();
+        const salaEnc = (i.salaEncontrada || "").toLowerCase();
+        const obs = (i.observacoesInventario || "").toLowerCase();
+        return (
+          num.includes(termo) ||
+          desc.includes(termo) ||
+          salaOrig.includes(termo) ||
+          salaEnc.includes(termo) ||
+          obs.includes(termo)
+        );
+      });
+    }
+
+    if (ordenacaoItens === "pendentes-primeiro") {
+      resultado.sort((a, b) => {
+        const pendA = !a.dataInventario ? 0 : 1;
+        const pendB = !b.dataInventario ? 0 : 1;
+        if (pendA !== pendB) return pendA - pendB;
+        return (a.numero || "").localeCompare(b.numero || "", undefined, {
+          numeric: true,
+        });
+      });
+    } else if (ordenacaoItens === "sala-asc") {
+      resultado.sort((a, b) => {
+        const sA = a.salaEncontrada || a.sala || "";
+        const sB = b.salaEncontrada || b.sala || "";
+        return sA.localeCompare(sB, "pt-BR", { numeric: true });
+      });
+    } else if (ordenacaoItens === "tombo-asc") {
+      resultado.sort((a, b) =>
+        (a.numero || "").localeCompare(b.numero || "", undefined, {
+          numeric: true,
+        })
+      );
+    } else if (ordenacaoItens === "descricao-asc") {
+      resultado.sort((a, b) =>
+        (a.descricao || "").localeCompare(b.descricao || "", "pt-BR")
+      );
+    }
+
+    return resultado;
+  };
 
   const servidoresParaExibir = (() => {
     let lista = mostrarTodosServidores
@@ -615,7 +776,11 @@ export default function RelatorioPorServidorPage({ params }) {
         );
 
     // Ocultar servidores sem itens após a filtragem
-    if (filtroInventario !== "todos") {
+    if (
+      filtroInventario !== "todos" ||
+      filtroSala !== "" ||
+      buscaTexto.trim() !== ""
+    ) {
       lista = lista.filter(
         (servidor) => filtrarItens(itensPorServidor[servidor] || []).length > 0
       );
@@ -658,7 +823,51 @@ export default function RelatorioPorServidorPage({ params }) {
   })();
 
   return (
-    <div style={{ padding: "20px" }}>
+    <div style={{ padding: "16px", maxWidth: "1200px", margin: "0 auto" }}>
+      {mostrarConfetes && (
+        <canvas
+          ref={canvasConfetesRef}
+          style={{
+            position: "fixed",
+            inset: 0,
+            width: "100vw",
+            height: "100vh",
+            pointerEvents: "none",
+            zIndex: 9999,
+          }}
+        />
+      )}
+      {/* Barra de navegação superior */}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          marginBottom: "16px",
+          flexWrap: "wrap",
+          gap: "10px",
+        }}
+      >
+        <a
+          href={`/inventario/${nome}`}
+          style={{
+            color: "#007bff",
+            textDecoration: "none",
+            fontWeight: "600",
+            fontSize: "14px",
+          }}
+        >
+          ← Voltar para o Inventário
+        </a>
+        <span style={{ fontSize: "13px", color: "#6c757d" }}>
+          Inventário: <strong>{nomeExibicao || nome}</strong>
+        </span>
+      </div>
+
+      <h1 style={{ margin: "0 0 16px 0", fontSize: "24px", color: "#1e293b" }}>
+        📋 {filtrarMeus ? "Meu Inventário" : "Relatório por Carga Atual"}
+      </h1>
+
       {avisoSemServidor && (
         <div
           style={{
@@ -668,6 +877,7 @@ export default function RelatorioPorServidorPage({ params }) {
             borderRadius: "8px",
             backgroundColor: "#fff3cd",
             color: "#856404",
+            textAlign: "center",
           }}
         >
           <strong>⚠️ Nenhum servidor vinculado ao seu email.</strong>
@@ -687,6 +897,7 @@ export default function RelatorioPorServidorPage({ params }) {
             borderRadius: "8px",
             backgroundColor: "#cce5ff",
             color: "#004085",
+            textAlign: "center",
           }}
         >
           <strong>📋 Exibindo seu inventário</strong>
@@ -699,27 +910,24 @@ export default function RelatorioPorServidorPage({ params }) {
           </p>
         </div>
       )}
-      <h2>Relatório por Carga Atual</h2>
-      <h2>
-        <a
-          href={`/inventario/${nome}`}
+      {concluido100Porcento && (
+        <div
           style={{
-            color: "#007bff",
-            textDecoration: "none",
-            cursor: "pointer",
+            marginBottom: "16px",
+            padding: "14px 16px",
+            border: "2px solid #28a745",
+            borderRadius: "8px",
+            backgroundColor: "#d4edda",
+            color: "#155724",
+            fontWeight: "600",
+            fontSize: "15px",
+            textAlign: "center",
           }}
-          onMouseEnter={(e) => {
-            e.target.style.textDecoration = "underline";
-          }}
-          onMouseLeave={(e) => {
-            e.target.style.textDecoration = "none";
-          }}
-          title="Clique para ir ao inventário"
         >
-          {nomeExibicao || nome}
-        </a>
-      </h2>
-
+          🎉 Parabéns! Todos os bens sob sua responsabilidade estão 100%
+          inventariados!
+        </div>
+      )}
       {/* Resumo Geral */}
       <div
         style={{
@@ -729,15 +937,23 @@ export default function RelatorioPorServidorPage({ params }) {
           borderRadius: "8px",
           backgroundColor: "#e9ecef",
           display: "flex",
-          gap: "20px",
-          flexWrap: "wrap",
+          flexDirection: "column",
+          gap: "12px",
           alignItems: "center",
+          textAlign: "center",
         }}
       >
         <div style={{ fontWeight: "bold", fontSize: "16px" }}>
-          📊 Resumo Geral:
+          {filtrarMeus ? "📊 Meu Resumo:" : "📊 Resumo Geral:"}
         </div>
-        <div style={{ display: "flex", gap: "15px", flexWrap: "wrap" }}>
+        <div
+          style={{
+            display: "flex",
+            gap: "10px",
+            flexWrap: "wrap",
+            justifyContent: "center",
+          }}
+        >
           <span
             style={{
               padding: "4px 10px",
@@ -802,7 +1018,8 @@ export default function RelatorioPorServidorPage({ params }) {
         </div>
       </div>
 
-      {/* Filtro de Servidores */}
+      {/* Filtro de Servidores (exibido apenas no relatório geral) */}
+      {!filtrarMeus && (
       <div
         style={{
           marginBottom: "20px",
@@ -938,6 +1155,7 @@ export default function RelatorioPorServidorPage({ params }) {
           </div>
         </div>
       </div>
+      )}
 
       {/* Filtro de Status do Inventário e Ordenação */}
       <div
@@ -952,13 +1170,84 @@ export default function RelatorioPorServidorPage({ params }) {
         <h3 style={{ margin: 0, marginBottom: "10px" }}>
           🎯 Filtro e Ordenação
         </h3>
-        <div style={{ display: "flex", gap: "15px", flexWrap: "wrap" }}>
-          <div style={{ flex: "1", minWidth: "200px" }}>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns:
+              "repeat(auto-fit, minmax(min(100%, 200px), 1fr))",
+            gap: "12px",
+          }}
+        >
+          <div>
             <label
               style={{
                 display: "block",
                 marginBottom: "5px",
                 fontWeight: "bold",
+                fontSize: "13px",
+              }}
+            >
+              🔍 Buscar (tombo, descrição, sala):
+            </label>
+            <input
+              type="text"
+              value={buscaTexto}
+              onChange={(e) => setBuscaTexto(e.target.value)}
+              placeholder="Digite tombo, descrição ou sala..."
+              style={{
+                width: "100%",
+                boxSizing: "border-box",
+                padding: "8px",
+                border: "1px solid #ccc",
+                borderRadius: "4px",
+                fontSize: "14px",
+                backgroundColor: "white",
+                marginBottom: 0,
+              }}
+            />
+          </div>
+
+          <div>
+            <label
+              style={{
+                display: "block",
+                marginBottom: "5px",
+                fontWeight: "bold",
+                fontSize: "13px",
+              }}
+            >
+              🏢 Filtrar por Sala:
+            </label>
+            <select
+              value={filtroSala}
+              onChange={(e) => setFiltroSala(e.target.value)}
+              style={{
+                width: "100%",
+                boxSizing: "border-box",
+                padding: "8px",
+                border: "1px solid #ccc",
+                borderRadius: "4px",
+                fontSize: "14px",
+                backgroundColor: "white",
+                marginBottom: 0,
+              }}
+            >
+              <option value="">Todas as salas ({salasDisponiveis.length})</option>
+              {salasDisponiveis.map(([nomeSala, qtd]) => (
+                <option key={nomeSala} value={nomeSala}>
+                  {nomeSala} ({qtd} {qtd === 1 ? "bem" : "bens"})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label
+              style={{
+                display: "block",
+                marginBottom: "5px",
+                fontWeight: "bold",
+                fontSize: "13px",
               }}
             >
               Status do Inventário:
@@ -968,11 +1257,13 @@ export default function RelatorioPorServidorPage({ params }) {
               onChange={(e) => setFiltroInventario(e.target.value)}
               style={{
                 width: "100%",
+                boxSizing: "border-box",
                 padding: "8px",
                 border: "1px solid #ccc",
                 borderRadius: "4px",
                 fontSize: "14px",
                 backgroundColor: "white",
+                marginBottom: 0,
               }}
             >
               <option value="todos">Mostrar todos os bens</option>
@@ -988,37 +1279,76 @@ export default function RelatorioPorServidorPage({ params }) {
               </option>
             </select>
           </div>
-          <div style={{ flex: "1", minWidth: "200px" }}>
+
+          <div>
             <label
               style={{
                 display: "block",
                 marginBottom: "5px",
                 fontWeight: "bold",
+                fontSize: "13px",
               }}
             >
-              Ordenar servidores por:
+              Ordenar bens por:
             </label>
             <select
-              value={ordenacao}
-              onChange={(e) => setOrdenacao(e.target.value)}
+              value={ordenacaoItens}
+              onChange={(e) => setOrdenacaoItens(e.target.value)}
               style={{
                 width: "100%",
+                boxSizing: "border-box",
                 padding: "8px",
                 border: "1px solid #ccc",
                 borderRadius: "4px",
                 fontSize: "14px",
                 backgroundColor: "white",
+                marginBottom: 0,
               }}
             >
-              <option value="alfabetica">Ordem alfabética (A → Z)</option>
-              <option value="maisNaoInventariados">
-                Mais bens não inventariados primeiro
-              </option>
-              <option value="maiorPorcentagem">
-                Maior % de não inventariados primeiro
-              </option>
+              <option value="pendentes-primeiro">⏳ Pendentes primeiro</option>
+              <option value="sala-asc">🏢 Por sala (A → Z)</option>
+              <option value="tombo-asc">🔢 Tombamento (crescente)</option>
+              <option value="descricao-asc">🔤 Descrição (A → Z)</option>
+              <option value="padrao">Padrão da lista</option>
             </select>
           </div>
+
+          {(!filtrarMeus || meusServidoresNomes.length > 1) && (
+            <div>
+              <label
+                style={{
+                  display: "block",
+                  marginBottom: "5px",
+                  fontWeight: "bold",
+                  fontSize: "13px",
+                }}
+              >
+                Ordenar servidores por:
+              </label>
+              <select
+                value={ordenacao}
+                onChange={(e) => setOrdenacao(e.target.value)}
+                style={{
+                  width: "100%",
+                  boxSizing: "border-box",
+                  padding: "8px",
+                  border: "1px solid #ccc",
+                  borderRadius: "4px",
+                  fontSize: "14px",
+                  backgroundColor: "white",
+                  marginBottom: 0,
+                }}
+              >
+                <option value="alfabetica">Ordem alfabética (A → Z)</option>
+                <option value="maisNaoInventariados">
+                  Mais bens não inventariados primeiro
+                </option>
+                <option value="maiorPorcentagem">
+                  Maior % de não inventariados primeiro
+                </option>
+              </select>
+            </div>
+          )}
         </div>
       </div>
 
