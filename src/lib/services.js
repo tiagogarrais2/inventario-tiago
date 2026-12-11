@@ -1077,6 +1077,8 @@ class ItemInventarioService {
           sala: true,
           salaEncontrada: true,
           dataInventario: true,
+          status: true,
+          estadoConservacao: true,
           cargaAtual: true,
           observacoesInventario: true,
         },

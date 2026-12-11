@@ -113,6 +113,18 @@ export default function LoteInventariarPage({ params }) {
   );
   const [copiadoSucesso, setCopiadoSucesso] = useState(false);
 
+  // Modal de inventário unitário ao clicar em uma pílula da sala
+  const [modalItemPilula, setModalItemPilula] = useState(null);
+  const [modalFormData, setModalFormData] = useState({
+    salaEncontrada: "",
+    status: "Em Uso",
+    estadoConservacao: "Bom",
+    cargaAtual: "",
+    novaObservacao: "",
+  });
+  const [salvandoModalPilula, setSalvandoModalPilula] = useState(false);
+  const [erroModalPilula, setErroModalPilula] = useState("");
+
   // Verificar permissões de acesso
   useEffect(() => {
     async function verificarPermissoes() {
@@ -247,6 +259,172 @@ export default function LoteInventariarPage({ params }) {
     carregarItensDaSala(salaEncontrada);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [salaEncontrada, hasAccess, accessLoading, nome]);
+
+  const gruposItensSalaFiltrados = useMemo(() => {
+    const termo = filtroPilulaSala.trim().toLowerCase();
+    const mapa = new Map();
+
+    for (const item of itensDaSala) {
+      if (ocultarJaInventariados && item.dataInventario) continue;
+
+      const num = String(item.numero || "").trim();
+      const desc = (item.descricao || "").trim() || "(Sem descrição cadastrada)";
+      const carga = (item.cargaAtual || "").trim();
+
+      if (termo) {
+        const bateNumero = num.toLowerCase().includes(termo);
+        const bateDesc = desc.toLowerCase().includes(termo);
+        const bateCarga = carga.toLowerCase().includes(termo);
+        if (!bateNumero && !bateDesc && !bateCarga) continue;
+      }
+
+      if (!mapa.has(desc)) {
+        mapa.set(desc, {
+          chave: desc,
+          descricao: desc,
+          itens: [],
+        });
+      }
+      mapa.get(desc).itens.push(item);
+    }
+
+    const grupos = Array.from(mapa.values());
+    grupos.sort((a, b) => {
+      const aPend = a.itens.some((i) => !i.dataInventario);
+      const bPend = b.itens.some((i) => !i.dataInventario);
+      if (aPend !== bPend) return aPend ? -1 : 1;
+      return a.descricao.localeCompare(b.descricao, "pt-BR");
+    });
+
+    return grupos;
+  }, [itensDaSala, ocultarJaInventariados, filtroPilulaSala]);
+
+  const handleAbrirModalPilula = (itemSala) => {
+    if (!itemSala || isSubmitting) return;
+    setErroModalPilula("");
+    setModalFormData({
+      salaEncontrada:
+        salaEncontrada || itemSala.salaEncontrada || itemSala.sala || "",
+      status: itemSala.status || statusInventario || "Em Uso",
+      estadoConservacao:
+        itemSala.estadoConservacao || estadoConservacao || "Bom",
+      cargaAtual: itemSala.cargaAtual || cargaAtualPadrao || "",
+      novaObservacao: "",
+    });
+    setModalItemPilula(itemSala);
+  };
+
+  const handleSalvarModalPilula = async (e) => {
+    e.preventDefault();
+    if (!modalItemPilula || salvandoModalPilula) return;
+
+    if (!modalFormData.salaEncontrada) {
+      setErroModalPilula("Selecione a Sala Encontrada.");
+      return;
+    }
+    if (!modalFormData.cargaAtual) {
+      setErroModalPilula(
+        "Selecione um servidor em Carga Atual. Todos os bens precisam de um servidor ativo."
+      );
+      return;
+    }
+
+    setSalvandoModalPilula(true);
+    setErroModalPilula("");
+
+    try {
+      const autorCarimbo =
+        session?.user?.name || session?.user?.email || "Usuário";
+      const dataCarimbo = new Date().toLocaleDateString("pt-BR");
+      const obsLimpa = (modalFormData.novaObservacao || "").trim();
+      const obsNova = obsLimpa
+        ? `[${autorCarimbo} - ${dataCarimbo}]: ${obsLimpa}`
+        : "";
+      const obsAnterior = (modalItemPilula.observacoesInventario || "").trim();
+      const observacoesFinal =
+        obsAnterior && obsNova
+          ? `${obsAnterior} | ${obsNova}`
+          : obsNova || obsAnterior || "";
+
+      const res = await fetch("/api/update-inventario", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          nome,
+          numero: modalItemPilula.numero,
+          salaEncontrada: modalFormData.salaEncontrada,
+          sala: modalItemPilula.sala || modalFormData.salaEncontrada,
+          dataInventario: new Date().toISOString(),
+          status: modalFormData.status,
+          estadoConservacao: modalFormData.estadoConservacao,
+          cargaAtual: modalFormData.cargaAtual,
+          observacoes: observacoesFinal,
+          inventariante: autorCarimbo,
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErroModalPilula(data.error || "Erro ao salvar inventário do item.");
+        return;
+      }
+
+      const agoraIso = new Date().toISOString();
+      const numItem = String(modalItemPilula.numero || "").trim();
+
+      // Atualiza pílula imediatamente (ou remove da lista da sala se foi movido para outra sala)
+      setItensDaSala((prev) => {
+        const atualizados =
+          modalFormData.salaEncontrada !== salaEncontrada
+            ? prev.filter((it) => String(it.numero || "").trim() !== numItem)
+            : prev.map((it) =>
+                String(it.numero || "").trim() === numItem
+                  ? {
+                      ...it,
+                      salaEncontrada: modalFormData.salaEncontrada,
+                      status: modalFormData.status,
+                      estadoConservacao: modalFormData.estadoConservacao,
+                      cargaAtual: modalFormData.cargaAtual,
+                      observacoesInventario: observacoesFinal,
+                      dataInventario: agoraIso,
+                    }
+                  : it
+              );
+
+        atualizados.sort((a, b) => {
+          const aInv = Boolean(a.dataInventario);
+          const bInv = Boolean(b.dataInventario);
+          if (aInv !== bInv) return aInv ? 1 : -1;
+          return String(a.numero || "").localeCompare(
+            String(b.numero || ""),
+            "pt-BR",
+            { numeric: true }
+          );
+        });
+        return atualizados;
+      });
+
+      setPreviewTombos((prev) => ({
+        ...prev,
+        [numItem]: {
+          status: "encontrado",
+          descricao:
+            modalItemPilula.descricao || "(Sem descrição cadastrada)",
+          sala: modalFormData.salaEncontrada,
+          dataInventario: agoraIso,
+          cargaAtual: modalFormData.cargaAtual,
+          observacoesInventario: observacoesFinal,
+        },
+      }));
+
+      setModalItemPilula(null);
+    } catch (err) {
+      console.error("Erro ao inventariar item pelo modal:", err);
+      setErroModalPilula("Erro de rede ao salvar. Tente novamente.");
+    } finally {
+      setSalvandoModalPilula(false);
+    }
+  };
 
   const handleToggleTomboPilula = (itemSala) => {
     const numero = String(itemSala?.numero || "").trim();
@@ -1903,15 +2081,15 @@ export default function LoteInventariarPage({ params }) {
                     </div>
                   ) : (
                     <>
-                      {itensDaSala.length > 10 && (
+                      {itensDaSala.length > 5 && (
                         <input
                           type="text"
                           value={filtroPilulaSala}
                           onChange={(e) => setFiltroPilulaSala(e.target.value)}
-                          placeholder="🔍 Filtrar tombo nesta sala..."
+                          placeholder="🔍 Filtrar por tombo, descrição ou servidor..."
                           style={{
                             width: "100%",
-                            maxWidth: "260px",
+                            maxWidth: "340px",
                             boxSizing: "border-box",
                             padding: "5px 8px",
                             fontSize: "12px",
@@ -1926,77 +2104,212 @@ export default function LoteInventariarPage({ params }) {
                       <div
                         style={{
                           display: "flex",
-                          flexWrap: "wrap",
-                          gap: "6px",
-                          padding: "8px",
-                          backgroundColor: "#ffffff",
-                          border: "1px solid #e2e8f0",
-                          borderRadius: "6px",
+                          flexDirection: "column",
+                          gap: "8px",
                         }}
                       >
-                        {itensDaSala
-                          .filter((item) => {
-                            if (ocultarJaInventariados && item.dataInventario) {
-                              return false;
-                            }
-                            const termo = filtroPilulaSala.trim().toLowerCase();
-                            if (!termo) return true;
-                            return String(item.numero || "")
-                              .toLowerCase()
-                              .includes(termo);
-                          })
-                          .map((item) => {
-                            const num = String(item.numero || "").trim();
-                            const selecionado = tombosUnicos.includes(num);
-                            const jaInventariado = Boolean(item.dataInventario);
+                        {gruposItensSalaFiltrados.length === 0 ? (
+                          <div
+                            style={{
+                              fontSize: "12px",
+                              color: "#64748b",
+                              padding: "8px",
+                              backgroundColor: "#ffffff",
+                              border: "1px solid #e2e8f0",
+                              borderRadius: "6px",
+                            }}
+                          >
+                            Nenhum item encontrado para o filtro aplicado.
+                          </div>
+                        ) : (
+                          gruposItensSalaFiltrados.map((grupo) => {
+                            const pendentesGrupo = grupo.itens.filter(
+                              (i) => !i.dataInventario
+                            );
+                            const pendentesNaoSelecionados =
+                              pendentesGrupo.filter(
+                                (i) =>
+                                  !tombosUnicos.includes(
+                                    String(i.numero || "").trim()
+                                  )
+                              );
 
                             return (
-                              <button
-                                key={num}
-                                type="button"
-                                disabled={isSubmitting}
-                                onClick={() => handleToggleTomboPilula(item)}
-                                title={
-                                  item.descricao ||
-                                  "Clique para adicionar/remover da lista"
-                                }
+                              <div
+                                key={grupo.chave}
                                 style={{
-                                  width: "auto",
-                                  marginBottom: 0,
-                                  padding: "5px 10px",
-                                  borderRadius: "999px",
-                                  fontFamily: "monospace",
-                                  fontSize: "13px",
-                                  fontWeight: selecionado ? "700" : "600",
-                                  cursor: isSubmitting
-                                    ? "not-allowed"
-                                    : "pointer",
-                                  border: selecionado
-                                    ? "1px solid #0284c7"
-                                    : jaInventariado
-                                      ? "1px solid #86efac"
-                                      : "1px solid #7dd3fc",
-                                  backgroundColor: selecionado
-                                    ? "#0284c7"
-                                    : jaInventariado
-                                      ? "#f0fdf4"
-                                      : "#f0f9ff",
-                                  color: selecionado
-                                    ? "#ffffff"
-                                    : jaInventariado
-                                      ? "#15803d"
-                                      : "#0369a1",
-                                  transition: "all 0.15s ease",
+                                  padding: "8px 10px",
+                                  backgroundColor: "#ffffff",
+                                  border: "1px solid #e2e8f0",
+                                  borderRadius: "6px",
                                 }}
                               >
-                                {selecionado
-                                  ? `✓ ${num}`
-                                  : jaInventariado
-                                    ? `✅ ${num}`
-                                    : num}
-                              </button>
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    justifyContent: "space-between",
+                                    alignItems: "flex-start",
+                                    flexWrap: "wrap",
+                                    gap: "6px",
+                                    marginBottom: "6px",
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      flex: "1 1 220px",
+                                      minWidth: 0,
+                                      fontSize: "12px",
+                                      lineHeight: "1.35",
+                                      color: "#0f172a",
+                                      fontWeight: "600",
+                                      wordBreak: "break-word",
+                                      overflowWrap: "anywhere",
+                                    }}
+                                  >
+                                    {grupo.descricao}{" "}
+                                    <span
+                                      style={{
+                                        fontWeight: "normal",
+                                        color: "#64748b",
+                                        fontSize: "11px",
+                                      }}
+                                    >
+                                      ({grupo.itens.length}{" "}
+                                      {grupo.itens.length === 1
+                                        ? "item"
+                                        : "itens"}
+                                      {pendentesGrupo.length > 0
+                                        ? ` • ${pendentesGrupo.length} ${pendentesGrupo.length === 1 ? "pendente" : "pendentes"}`
+                                        : " • ✅ tudo conferido"}
+                                      )
+                                    </span>
+                                  </div>
+
+                                  {pendentesNaoSelecionados.length > 1 && (
+                                    <button
+                                      type="button"
+                                      disabled={isSubmitting}
+                                      onClick={() =>
+                                        handleAdicionarTodosPendentesSala(
+                                          pendentesNaoSelecionados
+                                        )
+                                      }
+                                      style={{
+                                        width: "auto",
+                                        marginBottom: 0,
+                                        padding: "3px 8px",
+                                        fontSize: "11px",
+                                        backgroundColor: "#f0fdf4",
+                                        color: "#15803d",
+                                        border: "1px solid #86efac",
+                                        borderRadius: "4px",
+                                        cursor: "pointer",
+                                        fontWeight: "600",
+                                        flexShrink: 0,
+                                      }}
+                                    >
+                                      + Pendentes do grupo
+                                    </button>
+                                  )}
+                                </div>
+
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    flexWrap: "wrap",
+                                    gap: "6px",
+                                  }}
+                                >
+                                  {grupo.itens.map((item) => {
+                                    const num = String(
+                                      item.numero || ""
+                                    ).trim();
+                                    const selecionado =
+                                      tombosUnicos.includes(num);
+                                    const jaInventariado = Boolean(
+                                      item.dataInventario
+                                    );
+
+                                    return (
+                                      <button
+                                        key={num}
+                                        type="button"
+                                        disabled={isSubmitting}
+                                        onClick={() =>
+                                          handleAbrirModalPilula(item)
+                                        }
+                                        title={
+                                          item.cargaAtual
+                                            ? `Carga: ${item.cargaAtual} (clique para inventariar)`
+                                            : "Sem carga definida (clique para inventariar)"
+                                        }
+                                        style={{
+                                          width: "auto",
+                                          maxWidth: "100%",
+                                          marginBottom: 0,
+                                          padding: "5px 10px",
+                                          borderRadius: "999px",
+                                          fontSize: "12px",
+                                          cursor: isSubmitting
+                                            ? "not-allowed"
+                                            : "pointer",
+                                          border: selecionado
+                                            ? "1px solid #0284c7"
+                                            : jaInventariado
+                                              ? "1px solid #86efac"
+                                              : "1px solid #7dd3fc",
+                                          backgroundColor: selecionado
+                                            ? "#0284c7"
+                                            : jaInventariado
+                                              ? "#f0fdf4"
+                                              : "#f0f9ff",
+                                          color: selecionado
+                                            ? "#ffffff"
+                                            : jaInventariado
+                                              ? "#15803d"
+                                              : "#0369a1",
+                                          transition: "all 0.15s ease",
+                                          textAlign: "left",
+                                          whiteSpace: "normal",
+                                          wordBreak: "break-word",
+                                        }}
+                                      >
+                                        <span
+                                          style={{
+                                            fontFamily: "monospace",
+                                            fontSize: "13px",
+                                            fontWeight: selecionado
+                                              ? "700"
+                                              : "600",
+                                          }}
+                                        >
+                                          {selecionado
+                                            ? `✓ ${num}`
+                                            : jaInventariado
+                                              ? `✅ ${num}`
+                                              : num}
+                                        </span>
+                                        <span
+                                          style={{
+                                            fontSize: "11px",
+                                            fontWeight: "500",
+                                            marginLeft: "6px",
+                                            opacity: selecionado ? 0.95 : 0.85,
+                                          }}
+                                        >
+                                          •{" "}
+                                          {item.cargaAtual
+                                            ? item.cargaAtual
+                                            : "Sem carga"}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
                             );
-                          })}
+                          })
+                        )}
                       </div>
                       <div
                         style={{
@@ -2005,9 +2318,9 @@ export default function LoteInventariarPage({ params }) {
                           marginTop: "5px",
                         }}
                       >
-                        Toque em um tombo para adicioná-lo ou removê-lo da lista
-                        abaixo. (Azul claro = pendente • Verde = já inventariado •
-                        Azul escuro = na lista)
+                        Toque em um tombo para inventariar na hora, ou use
+                        &quot;+ Pendentes&quot; para enviar em lote. (Azul claro =
+                        pendente • Verde = já inventariado • Azul escuro = na fila)
                       </div>
                     </>
                   )}
@@ -3426,6 +3739,405 @@ export default function LoteInventariarPage({ params }) {
             >
               🧹 Limpar para próxima sala
             </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Inventário Unitário ao clicar na pílula */}
+      {modalItemPilula && (
+        <div
+          onClick={() => !salvandoModalPilula && setModalItemPilula(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            backgroundColor: "rgba(15, 23, 42, 0.55)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "16px",
+            zIndex: 1000,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              backgroundColor: "#ffffff",
+              borderRadius: "10px",
+              padding: "20px",
+              width: "100%",
+              maxWidth: "520px",
+              maxHeight: "90vh",
+              overflowY: "auto",
+              boxShadow: "0 12px 32px rgba(0, 0, 0, 0.25)",
+              boxSizing: "border-box",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "8px",
+                marginBottom: "10px",
+              }}
+            >
+              <h3 style={{ margin: 0, fontSize: "17px", color: "#0f172a" }}>
+                {modalItemPilula.dataInventario
+                  ? `🔄 Novo Inventário / Atualização: ${modalItemPilula.numero}`
+                  : `📝 Inventariar Item: ${modalItemPilula.numero}`}
+              </h3>
+              <button
+                type="button"
+                disabled={salvandoModalPilula}
+                onClick={() => setModalItemPilula(null)}
+                style={{
+                  width: "auto",
+                  marginBottom: 0,
+                  border: "none",
+                  backgroundColor: "transparent",
+                  fontSize: "18px",
+                  cursor: "pointer",
+                  color: "#64748b",
+                  padding: "2px 6px",
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div
+              style={{
+                fontSize: "13px",
+                color: "#334155",
+                backgroundColor: "#f8fafc",
+                border: "1px solid #e2e8f0",
+                borderRadius: "6px",
+                padding: "8px 10px",
+                marginBottom: "12px",
+                wordBreak: "break-word",
+                overflowWrap: "anywhere",
+              }}
+            >
+              <strong>Descrição:</strong>{" "}
+              {modalItemPilula.descricao || "(Sem descrição cadastrada)"}
+              {modalItemPilula.dataInventario && (
+                <div style={{ marginTop: "4px", color: "#0369a1", fontSize: "12px" }}>
+                  ℹ️ Já inventariado em{" "}
+                  {new Date(modalItemPilula.dataInventario).toLocaleDateString(
+                    "pt-BR"
+                  )}
+                </div>
+              )}
+            </div>
+
+            <form
+              onSubmit={handleSalvarModalPilula}
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "10px",
+                padding: 0,
+                margin: 0,
+                boxShadow: "none",
+                border: "none",
+                backgroundColor: "transparent",
+              }}
+            >
+              <div>
+                <label
+                  style={{
+                    display: "block",
+                    fontSize: "12px",
+                    fontWeight: "bold",
+                    marginBottom: "4px",
+                    color: "#1e293b",
+                  }}
+                >
+                  Sala Encontrada: *
+                </label>
+                <select
+                  value={modalFormData.salaEncontrada}
+                  onChange={(e) =>
+                    setModalFormData((prev) => ({
+                      ...prev,
+                      salaEncontrada: e.target.value,
+                    }))
+                  }
+                  disabled={salvandoModalPilula}
+                  style={{
+                    width: "100%",
+                    boxSizing: "border-box",
+                    padding: "8px",
+                    border: "1px solid #94a3b8",
+                    borderRadius: "4px",
+                    backgroundColor: "white",
+                    fontSize: "13px",
+                    marginBottom: 0,
+                  }}
+                >
+                  <option value="">Selecione a sala...</option>
+                  {salasOptions.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns:
+                    "repeat(auto-fit, minmax(min(100%, 160px), 1fr))",
+                  gap: "10px",
+                }}
+              >
+                <div>
+                  <label
+                    style={{
+                      display: "block",
+                      fontSize: "12px",
+                      fontWeight: "bold",
+                      marginBottom: "4px",
+                      color: "#1e293b",
+                    }}
+                  >
+                    Status:
+                  </label>
+                  <select
+                    value={modalFormData.status}
+                    onChange={(e) =>
+                      setModalFormData((prev) => ({
+                        ...prev,
+                        status: e.target.value,
+                      }))
+                    }
+                    disabled={salvandoModalPilula}
+                    style={{
+                      width: "100%",
+                      boxSizing: "border-box",
+                      padding: "8px",
+                      border: "1px solid #94a3b8",
+                      borderRadius: "4px",
+                      backgroundColor: "white",
+                      fontSize: "13px",
+                      marginBottom: 0,
+                    }}
+                  >
+                    {STATUS_OPTIONS.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    style={{
+                      display: "block",
+                      fontSize: "12px",
+                      fontWeight: "bold",
+                      marginBottom: "4px",
+                      color: "#1e293b",
+                    }}
+                  >
+                    Estado de Conservação:
+                  </label>
+                  <select
+                    value={modalFormData.estadoConservacao}
+                    onChange={(e) =>
+                      setModalFormData((prev) => ({
+                        ...prev,
+                        estadoConservacao: e.target.value,
+                      }))
+                    }
+                    disabled={salvandoModalPilula}
+                    style={{
+                      width: "100%",
+                      boxSizing: "border-box",
+                      padding: "8px",
+                      border: "1px solid #94a3b8",
+                      borderRadius: "4px",
+                      backgroundColor: "white",
+                      fontSize: "13px",
+                      marginBottom: 0,
+                    }}
+                  >
+                    {ESTADOS_CONSERVACAO.map((est) => (
+                      <option key={est} value={est}>
+                        {est}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  style={{
+                    display: "block",
+                    fontSize: "12px",
+                    fontWeight: "bold",
+                    marginBottom: "4px",
+                    color: "#1e293b",
+                  }}
+                >
+                  Carga Atual (Servidor responsável): *
+                </label>
+                <select
+                  value={modalFormData.cargaAtual}
+                  onChange={(e) =>
+                    setModalFormData((prev) => ({
+                      ...prev,
+                      cargaAtual: e.target.value,
+                    }))
+                  }
+                  disabled={salvandoModalPilula}
+                  style={{
+                    width: "100%",
+                    boxSizing: "border-box",
+                    padding: "8px",
+                    border: "1px solid #94a3b8",
+                    borderRadius: "4px",
+                    backgroundColor: "white",
+                    fontSize: "13px",
+                    marginBottom: 0,
+                  }}
+                >
+                  <option value="">Selecione o servidor...</option>
+                  {servidoresOptions.map((serv) => (
+                    <option key={serv} value={serv}>
+                      {serv}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {modalItemPilula.observacoesInventario && (
+                <div
+                  style={{
+                    fontSize: "12px",
+                    backgroundColor: "#f1f5f9",
+                    color: "#334155",
+                    padding: "7px 9px",
+                    borderRadius: "4px",
+                    border: "1px solid #cbd5e1",
+                    wordBreak: "break-word",
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  <strong>📝 Obs. anterior (somente leitura):</strong>{" "}
+                  {modalItemPilula.observacoesInventario}
+                </div>
+              )}
+
+              <div>
+                <label
+                  style={{
+                    display: "block",
+                    fontSize: "12px",
+                    fontWeight: "bold",
+                    marginBottom: "4px",
+                    color: "#1e293b",
+                  }}
+                >
+                  {modalItemPilula.observacoesInventario
+                    ? "Adicionar nova observação (opcional):"
+                    : "Observação (opcional):"}
+                </label>
+                <textarea
+                  rows={2}
+                  value={modalFormData.novaObservacao}
+                  onChange={(e) =>
+                    setModalFormData((prev) => ({
+                      ...prev,
+                      novaObservacao: e.target.value,
+                    }))
+                  }
+                  disabled={salvandoModalPilula}
+                  placeholder="Digite uma observação..."
+                  style={{
+                    width: "100%",
+                    boxSizing: "border-box",
+                    padding: "8px",
+                    border: "1px solid #94a3b8",
+                    borderRadius: "4px",
+                    fontSize: "13px",
+                    fontFamily: "inherit",
+                    marginBottom: 0,
+                  }}
+                />
+              </div>
+
+              {erroModalPilula && (
+                <div
+                  style={{
+                    fontSize: "12px",
+                    color: "#b91c1c",
+                    backgroundColor: "#fef2f2",
+                    border: "1px solid #fecaca",
+                    padding: "8px",
+                    borderRadius: "4px",
+                  }}
+                >
+                  ❌ {erroModalPilula}
+                </div>
+              )}
+
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "flex-end",
+                  gap: "8px",
+                  marginTop: "6px",
+                }}
+              >
+                <button
+                  type="button"
+                  disabled={salvandoModalPilula}
+                  onClick={() => setModalItemPilula(null)}
+                  style={{
+                    width: "auto",
+                    marginBottom: 0,
+                    padding: "8px 14px",
+                    backgroundColor: "#e2e8f0",
+                    color: "#334155",
+                    border: "none",
+                    borderRadius: "6px",
+                    fontWeight: "600",
+                    cursor: "pointer",
+                  }}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={salvandoModalPilula}
+                  style={{
+                    width: "auto",
+                    marginBottom: 0,
+                    padding: "8px 16px",
+                    backgroundColor: salvandoModalPilula
+                      ? "#64748b"
+                      : modalItemPilula.dataInventario
+                        ? "#0d6efd"
+                        : "#16a34a",
+                    color: "#ffffff",
+                    border: "none",
+                    borderRadius: "6px",
+                    fontWeight: "bold",
+                    cursor: salvandoModalPilula ? "not-allowed" : "pointer",
+                  }}
+                >
+                  {salvandoModalPilula
+                    ? "⏳ Salvando..."
+                    : modalItemPilula.dataInventario
+                      ? "🔄 Fazer Novo Inventário"
+                      : "✅ Confirmar Inventário"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
